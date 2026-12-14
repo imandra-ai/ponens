@@ -1,0 +1,50 @@
+{
+  "trace_id": "d",
+  "spec_version": "1.15",
+  "actions": [
+    {"id": 1, "seq": 1, "type": "ReadFile"},
+    {"id": 2, "seq": 9, "type": "RunTests"},
+    {"id": 5, "seq": 3, "type": "AskUser"}
+  ],
+  "artifacts": [
+    {
+      "artifact_id": "r1",
+      "artifact_type": "Residual",
+      "producer_action_id": 1,
+      "payload": {
+        "kind": "limitation",
+        "status": "open",
+        "statement": "gap r1"
+      }
+    },
+    {
+      "artifact_id": "rr-late",
+      "artifact_type": "ResidualResolution",
+      "producer_action_id": 2,
+      "derived_from": [
+        "r1"
+      ],
+      "payload": {
+        "residual_id": "r1",
+        "status": "addressed",
+        "justification": "decided last in time, though its action's id is lower"
+      }
+    },
+    {
+      "artifact_id": "rr-early",
+      "artifact_type": "ResidualResolution",
+      "producer_action_id": 5,
+      "derived_from": [
+        "r1"
+      ],
+      "payload": {
+        "residual_id": "r1",
+        "status": "waived",
+        "justification": "decided first in time, though its action's id is higher"
+      }
+    }
+  ],
+  "outcome": {
+    "type": "ProcessCompleted"
+  }
+}

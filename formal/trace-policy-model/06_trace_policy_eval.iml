@@ -185,8 +185,9 @@ let eval_formula_at (tr : trace) (env : env) (f : policy_formula) : bool =
   | b :: _ -> b
   | [] -> false
 
+(* Positions are the actions in time order (Trace Spec §8.1: `seq`, else `id`; 03 `timeline`). *)
 let satisfies_formula (tr : trace) (f : policy_formula) : bool =
-  eval_formula_at tr { current_pos = 0; bindings = [] } f
+  eval_formula_at { tr with actions = timeline tr.actions } { current_pos = 0; bindings = [] } f
 
 let satisfies_policy (tr : trace) (p : policy) : bool =
   satisfies_formula tr p.formula

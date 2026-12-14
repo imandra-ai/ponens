@@ -43,15 +43,15 @@ pos = 66
 
 [[reference_file]]
 path = "trace-policy-model/03_trace_policy_accessors.iml"
-pos = 75
+pos = 90
 
 [[reference_file]]
 path = "trace-policy-model/04_trace_policy_binding.iml"
-pos = 82
+pos = 97
 
 [[reference_file]]
 path = "trace-policy-model/05_trace_policy_runtime.iml"
-pos = 82
+pos = 97
 
 [[reference_file]]
 path = "trace-policy-model/06a_policy_ops.iml"
@@ -59,11 +59,11 @@ pos = 76
 
 [[reference_file]]
 path = "trace-policy-model/06b_policy_steps.iml"
-pos = 118
+pos = 133
 
 [[reference_file]]
 path = "trace-policy-model/06_trace_policy_eval.iml"
-pos = 177
+pos = 192
 
 [[reference_file]]
 path = "trace-policy-model/07_trace_policy_library.iml"
@@ -71,8 +71,8 @@ pos = 65
 
 [[reference_file]]
 path = "trace-policy-model/08_trace_policy_properties.iml"
-pos = 111
+pos = 129
 
 [[reference_file]]
 path = "trace-policy-model/09_trace_policy_examples.iml"
-pos = 232
+pos = 250

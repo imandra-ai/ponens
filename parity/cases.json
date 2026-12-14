@@ -1,5 +1,5 @@
 {
-  "_doc": "Shared parity corpus. Each case is a (formula, canonical trace) pair. The canonical trace is rendered into BOTH the browser evaluator's flat shape (website/src/lib/ltl.mjs) and the CLI runtime evaluator's action-list shape (cli/ponens/trace.py), then the two verdicts are compared. After the evaluator-consistency work both engines accept all operator dialects (∧ ∨ ¬ → ≠ ∅, /\\ \\/, && ||), resolve CamelCase atoms by exact type match, read start_event/end_event from the trace-level trigger/outcome, and match lowercase custom predicates by substring keyword (underscores read as spaces) against the action text. Canonical case fields: trace (list of actions), trigger {type}, outcome {type}. Canonical action fields: type (required), category (gateway|reasoning|activity), target (string; also drives high_stakes_path), status (completed|failed|proved|refuted|sat), rationale (bool), flags (list of predicate words surfaced as action text). Past/scoped/X operators must appear under G (their bare top-level semantics differ between the engines and never occur in real policies). 'expect' is the intended verdict and locks the JS side as a regression guard. 'divergent: true' marks a case the engines are still expected to disagree on; the harness records it without failing.",
+  "_doc": "Shared parity corpus. Each case is a (formula, canonical trace) pair. The canonical trace is rendered into BOTH the browser evaluator's flat shape (website/src/lib/ltl.mjs) and the CLI runtime evaluator's action-list shape (cli/ponens/trace.py), then the two verdicts are compared. After the evaluator-consistency work both engines accept all operator dialects (∧ ∨ ¬ → ≠ ∅, /\\ \\/, && ||), resolve CamelCase atoms by exact type match, read start_event/end_event from the trace-level trigger/outcome, and match lowercase custom predicates by substring keyword (underscores read as spaces) against the action text. Canonical case fields: trace (list of actions), trigger {type}, outcome {type}. Canonical action fields: type (required), category (gateway|reasoning|activity), target (string; also drives high_stakes_path), status (completed|failed|proved|refuted|sat), rationale (bool), flags (list of predicate words surfaced as action text). Optional id (int; default 1-based list position) and seq (int; the action's place in time, Trace Spec §8.1): when the actions carry seq, both engines order them by it rather than by list order or id. Past/scoped/X operators must appear under G (their bare top-level semantics differ between the engines and never occur in real policies). 'expect' is the intended verdict and locks the JS side as a regression guard. 'divergent: true' marks a case the engines are still expected to disagree on; the harness records it without failing.",
 
   "cases": [
     {
@@ -324,6 +324,210 @@
       "formula": "G(Deploy → G(¬EditFile))",
       "expect": false,
       "trace": [{"type": "Deploy"}, {"type": "EditFile"}]
+    },
+    {
+      "name": "seq / test asked before an edit, reported after it, does not test the edit",
+      "formula": "G(EditFile → F(RunTests))",
+      "expect": false,
+      "trace": [
+        {"type": "EditFile", "id": 1, "seq": 2, "target": "a.ts"},
+        {"type": "RunTests", "id": 2, "seq": 1, "status": "completed"}
+      ]
+    },
+    {
+      "name": "seq / test asked before an edit, reported after it, does not test the edit / without seq (id order)",
+      "formula": "G(EditFile → F(RunTests))",
+      "expect": true,
+      "trace": [
+        {"type": "EditFile", "id": 1, "target": "a.ts"},
+        {"type": "RunTests", "id": 2, "status": "completed"}
+      ]
+    },
+    {
+      "name": "seq / unreported edit placed before a later test run is covered by it",
+      "formula": "G(EditFile → F(RunTests))",
+      "expect": true,
+      "trace": [
+        {"type": "EditFile", "id": 1, "seq": 1, "target": "a.ts"},
+        {"type": "RunTests", "id": 2, "seq": 3, "status": "completed"},
+        {"type": "EditFile", "id": 3, "seq": 2, "target": "a.ts"}
+      ]
+    },
+    {
+      "name": "seq / unreported edit placed before a later test run is covered by it / without seq (id order)",
+      "formula": "G(EditFile → F(RunTests))",
+      "expect": false,
+      "trace": [
+        {"type": "EditFile", "id": 1, "target": "a.ts"},
+        {"type": "RunTests", "id": 2, "status": "completed"},
+        {"type": "EditFile", "id": 3, "target": "a.ts"}
+      ]
+    },
+    {
+      "name": "seq / G under G reads from the trigger on, in time",
+      "formula": "G(GitCommit → G(¬EditFile))",
+      "expect": true,
+      "trace": [
+        {"type": "GitCommit", "id": 1, "seq": 2},
+        {"type": "EditFile", "id": 2, "seq": 1}
+      ]
+    },
+    {
+      "name": "seq / G under G reads from the trigger on, in time / without seq (id order)",
+      "formula": "G(GitCommit → G(¬EditFile))",
+      "expect": false,
+      "trace": [
+        {"type": "GitCommit", "id": 1},
+        {"type": "EditFile", "id": 2}
+      ]
+    },
+    {
+      "name": "seq / P reads earlier in time",
+      "formula": "G(GitCommit → P(RunTests ∧ completed))",
+      "expect": true,
+      "trace": [
+        {"type": "GitCommit", "id": 1, "seq": 2},
+        {"type": "RunTests", "id": 2, "seq": 1, "status": "completed"}
+      ]
+    },
+    {
+      "name": "seq / P reads earlier in time / without seq (id order)",
+      "formula": "G(GitCommit → P(RunTests ∧ completed))",
+      "expect": false,
+      "trace": [
+        {"type": "GitCommit", "id": 1},
+        {"type": "RunTests", "id": 2, "status": "completed"}
+      ]
+    },
+    {
+      "name": "seq / H reads earlier in time",
+      "formula": "G(GitCommit → H(¬ failed))",
+      "expect": false,
+      "trace": [
+        {"type": "GitCommit", "id": 1, "seq": 2},
+        {"type": "RunTests", "id": 2, "seq": 1, "status": "failed"}
+      ]
+    },
+    {
+      "name": "seq / H reads earlier in time / without seq (id order)",
+      "formula": "G(GitCommit → H(¬ failed))",
+      "expect": true,
+      "trace": [
+        {"type": "GitCommit", "id": 1},
+        {"type": "RunTests", "id": 2, "status": "failed"}
+      ]
+    },
+    {
+      "name": "seq / X is the next in time",
+      "formula": "G(EditFile → X(RunTests))",
+      "expect": true,
+      "trace": [
+        {"type": "EditFile", "id": 1, "seq": 1},
+        {"type": "ReadFile", "id": 2, "seq": 3},
+        {"type": "RunTests", "id": 3, "seq": 2, "status": "completed"}
+      ]
+    },
+    {
+      "name": "seq / X is the next in time / without seq (id order)",
+      "formula": "G(EditFile → X(RunTests))",
+      "expect": false,
+      "trace": [
+        {"type": "EditFile", "id": 1},
+        {"type": "ReadFile", "id": 2},
+        {"type": "RunTests", "id": 3, "status": "completed"}
+      ]
+    },
+    {
+      "name": "seq / U runs forward in time",
+      "formula": "(¬GitCommit) U RunTests",
+      "expect": true,
+      "trace": [
+        {"type": "GitCommit", "id": 1, "seq": 2},
+        {"type": "RunTests", "id": 2, "seq": 1, "status": "completed"}
+      ]
+    },
+    {
+      "name": "seq / U runs forward in time / without seq (id order)",
+      "formula": "(¬GitCommit) U RunTests",
+      "expect": false,
+      "trace": [
+        {"type": "GitCommit", "id": 1},
+        {"type": "RunTests", "id": 2, "status": "completed"}
+      ]
+    },
+    {
+      "name": "seq / S runs back in time",
+      "formula": "G(EditFile → action S ReadFile)",
+      "expect": true,
+      "trace": [
+        {"type": "EditFile", "id": 1, "seq": 2},
+        {"type": "ReadFile", "id": 2, "seq": 1}
+      ]
+    },
+    {
+      "name": "seq / S runs back in time / without seq (id order)",
+      "formula": "G(EditFile → action S ReadFile)",
+      "expect": false,
+      "trace": [
+        {"type": "EditFile", "id": 1},
+        {"type": "ReadFile", "id": 2}
+      ]
+    },
+    {
+      "name": "seq / S_last finds the last edit in time",
+      "formula": "G(GitCommit → (RunTests ∧ completed) S_last EditFile)",
+      "expect": true,
+      "trace": [
+        {"type": "EditFile", "id": 1, "seq": 1},
+        {"type": "RunTests", "id": 2, "seq": 3, "status": "completed"},
+        {"type": "EditFile", "id": 3, "seq": 2},
+        {"type": "GitCommit", "id": 4, "seq": 4}
+      ]
+    },
+    {
+      "name": "seq / S_last finds the last edit in time / without seq (id order)",
+      "formula": "G(GitCommit → (RunTests ∧ completed) S_last EditFile)",
+      "expect": false,
+      "trace": [
+        {"type": "EditFile", "id": 1},
+        {"type": "RunTests", "id": 2, "status": "completed"},
+        {"type": "EditFile", "id": 3},
+        {"type": "GitCommit", "id": 4}
+      ]
+    },
+    {
+      "name": "seq / P_target reads earlier in time on the same target",
+      "formula": "G(EditFile → P_target(ReadFile ∨ SearchCode))",
+      "expect": true,
+      "trace": [
+        {"type": "EditFile", "id": 1, "seq": 2, "target": "a.ts"},
+        {"type": "ReadFile", "id": 2, "seq": 1, "target": "a.ts"}
+      ]
+    },
+    {
+      "name": "seq / P_target reads earlier in time on the same target / without seq (id order)",
+      "formula": "G(EditFile → P_target(ReadFile ∨ SearchCode))",
+      "expect": false,
+      "trace": [
+        {"type": "EditFile", "id": 1, "target": "a.ts"},
+        {"type": "ReadFile", "id": 2, "target": "a.ts"}
+      ]
+    },
+    {
+      "name": "seq / mixed: seq on some actions only - the CLI refuses (unknown), JS abstains",
+      "formula": "G(EditFile → F(RunTests))",
+      "trace": [
+        {"type": "EditFile", "id": 1, "seq": 2},
+        {"type": "RunTests", "id": 2, "status": "completed"}
+      ]
+    },
+    {
+      "name": "seq / one seq on two actions - the CLI refuses (unknown), JS abstains",
+      "formula": "G(EditFile → F(RunTests))",
+      "trace": [
+        {"type": "EditFile", "id": 1, "seq": 1},
+        {"type": "RunTests", "id": 2, "seq": 1, "status": "completed"}
+      ]
     }
   ]
 }

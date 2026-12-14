@@ -402,6 +402,9 @@ D["action"] = O({
     "result_summary": S(), "timestamp": S(),
     "agent": S("in a multi-agent trace, the agent that took the step"),
     "created": B("1.15 - an EditFile that created the file (a CreateFile shown as the edit it is)"),
+    "seq": I("1.15 (§8.1) - the action's place in time, lower earlier; `id` stays its identity. Every action "
+             "carries one or none does (then `id` is the order), and no two share one - validate_trace refuses "
+             "anything else, which a per-action schema cannot express"),
     "vg_result": O({"status": S()}, desc="a Verify action's verdict, as the reasoner reported it"),
     # gateway payload (§8.1), flattened onto the action as ponens writes it
     "decision_basis": S(), "supporting_inputs": STRS, "options": L(ref("decision_option")),

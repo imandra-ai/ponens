@@ -50,35 +50,41 @@ let ac (id : int) (aid : string) : artifact_common =
     summary = None;
     metadata = None; }
 
+(* An action with the given artifacts as inputs and outputs. *)
+let io (c : action_common) (ins : string list) (outs : string list) : action_common =
+  { c with inputs = ins; outputs = outs }
+
+(* A well-formed trace (08's wf_trace) that satisfies every policy below: each artifact
+   names the action that produced it, and that action lists it in its outputs. *)
 let good_trace : trace =
   let a_model =
     FormalModelArtifact
-      ({ (ac 2 "a_model") with artifact_role = Some FormalModelRole },
+      ({ (ac 3 "a_model") with artifact_role = Some FormalModelRole },
        { model_language = "iml"; formal_code = "let f x = x"; symbols = ["f"]; scope = None })
   in
   let a_goal =
     VerificationGoalArtifact
-      ({ (ac 3 "a_goal") with artifact_role = Some ReasoningGoalRole; derived_from = ["a_model"] },
+      ({ (ac 4 "a_goal") with artifact_role = Some ReasoningGoalRole; derived_from = ["a_model"] },
        { goal_id = 1; goal_revision = None; kind = VerifyGoal; description = "prove something";
          src = "fun x -> true"; target_artifact_id = "a_model"; target_symbol = Some "f"; properties = [] })
   in
   let a_result =
     VerificationResultArtifact
-      ({ (ac 4 "a_result") with artifact_role = Some ReasoningResultRole; derived_from = ["a_goal"] },
+      ({ (ac 5 "a_result") with artifact_role = Some ReasoningResultRole; derived_from = ["a_goal"] },
        { goal_id = 1; goal_artifact_id = "a_goal"; status = VrProved; engine = Some "imandrax";
          completed_at = None; result = ProvedResult { proof_pp = "proof"; properties = [] };
          fingerprint = None })
   in
   let a_ssa =
     StateSpaceAnalysisResultArtifact
-      ({ (ac 5 "a_ssa") with artifact_role = Some StateSpaceAnalysisRole; derived_from = ["a_model"] },
+      ({ (ac 6 "a_ssa") with artifact_role = Some StateSpaceAnalysisRole; derived_from = ["a_model"] },
        { target_artifact_id = "a_model"; target_symbol = Some "f"; analysis_kind = "region_decomposition";
          analysis_revision = None; description = None; complete = Some true; regions = [];
          coverage_summary = None; notes = None; fingerprint = None })
   in
   let a_tests =
     GeneratedTestsArtifact
-      ({ (ac 6 "a_tests") with artifact_role = Some GeneratedTestRole; derived_from = ["a_ssa"] },
+      ({ (ac 7 "a_tests") with artifact_role = Some GeneratedTestRole; derived_from = ["a_ssa"] },
        { function_ = "f"; language = "python"; source_analysis_artifact_id = "a_ssa"; tests = [] })
   in
   { trace_id = "good";
@@ -92,15 +98,17 @@ let good_trace : trace =
           Some { empty_action_payload with target_path = Some "/src/core.py" });
         ActivityAction (empty_action_common 2 "run tests" "run tests before commit", RunTests,
           Some empty_action_payload);
-        ReasoningAction (empty_action_common 3 "formalize" "build a formal model", Formalize,
-          Some { empty_action_payload with target_artifact_id = Some "a_model" });
-        ReasoningAction (empty_action_common 4 "verify" "prove goal", Verify,
-          Some { empty_action_payload with target_artifact_id = Some "a_goal" });
-        ReasoningAction (empty_action_common 5 "analyze" "partition state space", StateSpaceAnalysis,
-          Some { empty_action_payload with target_artifact_id = Some "a_model" });
-        ReasoningAction (empty_action_common 6 "generate tests" "derive tests", GenerateTests,
-          Some { empty_action_payload with target_artifact_id = Some "a_ssa" });
-        ActivityAction (empty_action_common 7 "commit" "commit approved result", GitCommit,
+        ReasoningAction (io (empty_action_common 3 "formalize" "build a formal model") [] ["a_model"],
+          Formalize, Some { empty_action_payload with target_artifact_id = Some "a_model" });
+        ReasoningAction (io (empty_action_common 4 "define goal" "state what to prove") ["a_model"] ["a_goal"],
+          DefineVerificationGoal, Some { empty_action_payload with target_artifact_id = Some "a_goal" });
+        ReasoningAction (io (empty_action_common 5 "verify" "prove goal") ["a_goal"] ["a_result"],
+          Verify, Some { empty_action_payload with target_artifact_id = Some "a_goal" });
+        ReasoningAction (io (empty_action_common 6 "analyze" "partition state space") ["a_model"] ["a_ssa"],
+          StateSpaceAnalysis, Some { empty_action_payload with target_artifact_id = Some "a_model" });
+        ReasoningAction (io (empty_action_common 7 "generate tests" "derive tests") ["a_ssa"] ["a_tests"],
+          GenerateTests, Some { empty_action_payload with target_artifact_id = Some "a_ssa" });
+        ActivityAction (empty_action_common 8 "commit" "commit approved result", GitCommit,
           Some { empty_action_payload with target_path = Some "/src/core.py" }) ];
     meta_actions = [];
     outcome = { empty_event with typ = ProcessCompleted };
@@ -119,17 +127,23 @@ let good_trace : trace =
     files_modified = ["/src/core.py"];
     metrics = None; }
 
+(* Each bad trace below is well-formed and breaks exactly the policy its name says. *)
+
+(* An action with no rationale; tests still run before the commit. *)
 let bad_trace_missing_rationale : trace =
   { good_trace with
     trace_id = "bad_missing_rationale";
     actions =
       [ ActivityAction ({ (empty_action_common 1 "read" "") with rationale = "" }, ReadFile,
           Some { empty_action_payload with target_path = Some "/src/core.py" });
-        ActivityAction (empty_action_common 2 "commit" "commit", GitCommit,
+        ActivityAction (empty_action_common 2 "run tests" "run tests before commit", RunTests,
+          Some empty_action_payload);
+        ActivityAction (empty_action_common 3 "commit" "commit", GitCommit,
           Some { empty_action_payload with target_path = Some "/src/core.py" }) ];
     artifacts = [];
     outcome = { empty_event with typ = ProcessCompleted }; }
 
+(* A commit with no test run before it. *)
 let bad_trace_no_tests_before_commit : trace =
   { good_trace with
     trace_id = "bad_no_tests_before_commit";
@@ -141,6 +155,7 @@ let bad_trace_no_tests_before_commit : trace =
     artifacts = [];
     outcome = { empty_event with typ = ProcessCompleted }; }
 
+(* A verification goal whose target names no artifact of the trace. *)
 let bad_trace_invalid_goal_target : trace =
   let bogus_goal =
     VerificationGoalArtifact
@@ -148,7 +163,34 @@ let bad_trace_invalid_goal_target : trace =
        { goal_id = 1; goal_revision = None; kind = VerifyGoal; description = "bad target";
          src = "fun x -> true"; target_artifact_id = "missing_model"; target_symbol = None; properties = [] })
   in
-  { good_trace with trace_id = "bad_invalid_goal"; actions = []; artifacts = [bogus_goal]; }
+  { good_trace with
+    trace_id = "bad_invalid_goal";
+    actions =
+      [ ReasoningAction (io (empty_action_common 1 "define goal" "state what to prove") [] ["a_goal"],
+          DefineVerificationGoal, Some { empty_action_payload with target_artifact_id = Some "a_goal" }) ];
+    artifacts = [bogus_goal]; }
+
+(* Generated tests derived straight from the model, with no state-space analysis in their
+   lineage. *)
+let bad_trace_tests_without_analysis : trace =
+  let a_model =
+    FormalModelArtifact
+      ({ (ac 1 "a_model") with artifact_role = Some FormalModelRole },
+       { model_language = "iml"; formal_code = "let f x = x"; symbols = ["f"]; scope = None })
+  in
+  let a_tests =
+    GeneratedTestsArtifact
+      ({ (ac 2 "a_tests") with artifact_role = Some GeneratedTestRole; derived_from = ["a_model"] },
+       { function_ = "f"; language = "python"; source_analysis_artifact_id = "a_model"; tests = [] })
+  in
+  { good_trace with
+    trace_id = "bad_tests_without_analysis";
+    actions =
+      [ ReasoningAction (io (empty_action_common 1 "formalize" "build a formal model") [] ["a_model"],
+          Formalize, Some { empty_action_payload with target_artifact_id = Some "a_model" });
+        ReasoningAction (io (empty_action_common 2 "generate tests" "derive tests") ["a_model"] ["a_tests"],
+          GenerateTests, Some { empty_action_payload with target_artifact_id = Some "a_model" }) ];
+    artifacts = [a_model; a_tests]; }
 
 let policy_all_actions_have_rationale_formula : policy_formula =
   Temporal1 (G, Atom (HasRationale (Var "a")))
@@ -193,71 +235,130 @@ let verify_bad_trace_is_counterexample_no_tests_before_commit : bool =
 let verify_bad_trace_is_counterexample_invalid_goal_target : bool =
   counterexample_goals_reference_valid_artifacts bad_trace_invalid_goal_target
 
+let verify_bad_trace_is_counterexample_tests_without_analysis : bool =
+  counterexample_generated_tests_require_state_space_analysis bad_trace_tests_without_analysis
+
+(* ------------------------------------------------------------------------- *)
+(* Checked: every verify_* value above holds                                  *)
+(* ------------------------------------------------------------------------- *)
+
+(* Each is a closed term, so ground_eval evaluates it; a false one fails the check. *)
+
+theorem good_trace_all_actions_have_rationale =
+  verify_good_trace_all_actions_have_rationale
+[@@by ground_eval ()]
+
+theorem good_trace_tests_before_commit =
+  verify_good_trace_tests_before_commit
+[@@by ground_eval ()]
+
+theorem good_trace_goals_reference_valid_artifacts =
+  verify_good_trace_goals_reference_valid_artifacts
+[@@by ground_eval ()]
+
+theorem good_trace_generated_tests_require_state_space_analysis =
+  verify_good_trace_generated_tests_require_state_space_analysis
+[@@by ground_eval ()]
+
+theorem missing_rationale_is_counterexample =
+  verify_bad_trace_is_counterexample_missing_rationale
+[@@by ground_eval ()]
+
+theorem no_tests_before_commit_is_counterexample =
+  verify_bad_trace_is_counterexample_no_tests_before_commit
+[@@by ground_eval ()]
+
+theorem invalid_goal_target_is_counterexample =
+  verify_bad_trace_is_counterexample_invalid_goal_target
+[@@by ground_eval ()]
+
+theorem tests_without_analysis_is_counterexample =
+  verify_bad_trace_is_counterexample_tests_without_analysis
+[@@by ground_eval ()]
+
+(* Each bad trace breaks only the policy its name says: it satisfies the other three. *)
+
+theorem missing_rationale_breaks_only_rationale =
+  tests_before_commit bad_trace_missing_rationale
+  && goals_reference_valid_artifacts bad_trace_missing_rationale
+  && generated_tests_require_state_space_analysis bad_trace_missing_rationale
+[@@by ground_eval ()]
+
+theorem no_tests_breaks_only_tests_before_commit =
+  all_actions_have_rationale bad_trace_no_tests_before_commit
+  && goals_reference_valid_artifacts bad_trace_no_tests_before_commit
+  && generated_tests_require_state_space_analysis bad_trace_no_tests_before_commit
+[@@by ground_eval ()]
+
+theorem invalid_goal_breaks_only_goal_targets =
+  all_actions_have_rationale bad_trace_invalid_goal_target
+  && tests_before_commit bad_trace_invalid_goal_target
+  && generated_tests_require_state_space_analysis bad_trace_invalid_goal_target
+[@@by ground_eval ()]
+
+theorem tests_without_analysis_breaks_only_analysis =
+  all_actions_have_rationale bad_trace_tests_without_analysis
+  && tests_before_commit bad_trace_tests_without_analysis
+  && goals_reference_valid_artifacts bad_trace_tests_without_analysis
+[@@by ground_eval ()]
+
 (* ------------------------------------------------------------------------- *)
 (* Checked: the formula policies agree with 08's hand-written checks          *)
 (* ------------------------------------------------------------------------- *)
 
-(* Each policy above is stated twice: as a formula the evaluator (06) reads, and as a
-   hand-written check in 08. On every example trace the two give the same answer, except
-   where noted. *)
+(* Each policy is stated twice: as a formula the evaluator (06) reads, and as a
+   hand-written check in 08. On every example trace the two give the same answer. *)
 
-theorem rationale_agrees_good =
+let examples : trace list =
+  [ good_trace; bad_trace_missing_rationale; bad_trace_no_tests_before_commit;
+    bad_trace_invalid_goal_target; bad_trace_tests_without_analysis ]
+
+let agree_on (f : policy_formula) (check : trace -> bool) (trs : trace list) : bool =
+  List.for_all (fun tr -> satisfies_formula tr f = check tr) trs
+
+theorem rationale_formula_agrees =
+  agree_on policy_all_actions_have_rationale_formula all_actions_have_rationale examples
+[@@by ground_eval ()]
+
+theorem tests_before_commit_formula_agrees =
+  agree_on policy_tests_before_commit_formula tests_before_commit examples
+[@@by ground_eval ()]
+
+theorem goals_target_formal_models_formula_agrees =
+  agree_on policy_goals_target_formal_models_formula goals_reference_valid_artifacts examples
+[@@by ground_eval ()]
+
+theorem generated_tests_formula_agrees =
+  agree_on policy_generated_tests_require_upstream_state_space_analysis_formula
+    generated_tests_require_state_space_analysis examples
+[@@by ground_eval ()]
+
+(* ------------------------------------------------------------------------- *)
+(* Checked: no policy holds vacuously                                         *)
+(* ------------------------------------------------------------------------- *)
+
+(* Each of 07's policies over the trace's artifacts passes on a trace that satisfies it and
+   fails on one that violates it, so it can never again hold on every trace. (Before, both
+   ranged over TermSet (Var "x") with x unbound, a set of one unknown value, and held on
+   every trace.) *)
+
+theorem goals_target_formal_models_not_vacuous =
+  satisfies_formula good_trace policy_goals_target_formal_models_formula
+  && not (satisfies_formula bad_trace_invalid_goal_target policy_goals_target_formal_models_formula)
+[@@by ground_eval ()]
+
+theorem generated_tests_require_analysis_not_vacuous =
+  satisfies_formula good_trace policy_generated_tests_require_upstream_state_space_analysis_formula
+  && not (satisfies_formula bad_trace_tests_without_analysis
+            policy_generated_tests_require_upstream_state_space_analysis_formula)
+[@@by ground_eval ()]
+
+theorem rationale_not_vacuous =
   satisfies_formula good_trace policy_all_actions_have_rationale_formula
-  = all_actions_have_rationale good_trace
-[@@by auto]
+  && not (satisfies_formula bad_trace_missing_rationale policy_all_actions_have_rationale_formula)
+[@@by ground_eval ()]
 
-theorem rationale_agrees_missing_rationale =
-  satisfies_formula bad_trace_missing_rationale policy_all_actions_have_rationale_formula
-  = all_actions_have_rationale bad_trace_missing_rationale
-[@@by auto]
-
-theorem rationale_agrees_no_tests =
-  satisfies_formula bad_trace_no_tests_before_commit policy_all_actions_have_rationale_formula
-  = all_actions_have_rationale bad_trace_no_tests_before_commit
-[@@by auto]
-
-theorem rationale_agrees_invalid_goal =
-  satisfies_formula bad_trace_invalid_goal_target policy_all_actions_have_rationale_formula
-  = all_actions_have_rationale bad_trace_invalid_goal_target
-[@@by auto]
-
-(* On good_trace this one is not checked here: evaluating G (... P (...)) over its seven
-   actions symbolically does not finish within the prover's time limit (the comparison in
-   reference/compare_eval.iml runs it). *)
-
-theorem tests_before_commit_agrees_missing_rationale =
-  satisfies_formula bad_trace_missing_rationale policy_tests_before_commit_formula
-  = tests_before_commit bad_trace_missing_rationale
-[@@by auto]
-
-theorem tests_before_commit_agrees_no_tests =
-  satisfies_formula bad_trace_no_tests_before_commit policy_tests_before_commit_formula
-  = tests_before_commit bad_trace_no_tests_before_commit
-[@@by auto]
-
-theorem tests_before_commit_agrees_invalid_goal =
-  satisfies_formula bad_trace_invalid_goal_target policy_tests_before_commit_formula
-  = tests_before_commit bad_trace_invalid_goal_target
-[@@by auto]
-
-(* The counterexample traces are counterexamples. The other verify_* values above are
-   false as the examples stand, and are left unchecked: good_trace and
-   bad_trace_invalid_goal_target fail 08's wf_trace, because each artifact names a
-   producer action whose outputs do not list it (all_producer_action_ids_match_outputs).
-   Fixing the example data is a separate decision.
-
-   Not stated either: on bad_trace_invalid_goal_target the hand-written
-   goals_reference_valid_artifacts is false while 07's
-   policy_goals_target_formal_models_formula holds. That formula ranges over
-   TermSet (Var "x") with x unbound, a set of one unknown value rather than every
-   artifact, so it holds on every trace; the same is true of
-   policy_generated_tests_require_upstream_state_space_analysis_formula. *)
-
-theorem missing_rationale_is_counterexample =
-  verify_bad_trace_is_counterexample_missing_rationale
-[@@by auto]
-
-theorem no_tests_before_commit_is_counterexample =
-  verify_bad_trace_is_counterexample_no_tests_before_commit
-[@@by auto]
-
+theorem tests_before_commit_not_vacuous =
+  satisfies_formula good_trace policy_tests_before_commit_formula
+  && not (satisfies_formula bad_trace_no_tests_before_commit policy_tests_before_commit_formula)
+[@@by ground_eval ()]

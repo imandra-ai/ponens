@@ -1,0 +1,60 @@
+name: Formal models
+
+# Runs the formal gate, formal/check.sh: imandrax-cli checks the machine model and every
+# reference file the manifest lists, each under a time limit (CHECK_TIMEOUT seconds), so a
+# model that fails or stops finishing fails this job.
+#
+# The checks run on Imandra's ImandraX service, authenticated by an API key in the
+# IMANDRAX_API_KEY environment variable (imandrax-cli reads it; locally it can also come
+# from ~/.config/imandrax/api_key). Here it comes from the repository secret
+# IMANDRAX_API_KEY: an Imandra Universe API key, from https://universe.imandra.ai/user/api-keys.
+# Pull requests from forks get no secrets, so for them the job is skipped.
+
+on:
+  pull_request:
+    paths:
+      - "formal/**"
+      - ".github/workflows/formal.yml"
+  push:
+    branches: [main]
+    paths:
+      - "formal/**"
+      - ".github/workflows/formal.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: formal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # the release of imandrax-cli to install ("latest", or a pinned release name)
+      IMANDRAX_VERSION: latest
+      # per-file time limit for check.sh, in seconds
+      CHECK_TIMEOUT: "300"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install imandrax-cli
+        # The Linux release is a tarball of statically linked binaries (the same one the
+        # official installer, https://imandra.ai/get-imandrax.sh, unpacks into ~/.local/bin).
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL --retry 3 \
+            "https://storage.googleapis.com/imandra-prod-imandrax-releases/imandrax-linux-x86_64-${IMANDRAX_VERSION}.tar.gz" \
+            | tar xz -C "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Check the formal models
+        env:
+          IMANDRAX_API_KEY: ${{ secrets.IMANDRAX_API_KEY }}
+        run: |
+          if [ -z "$IMANDRAX_API_KEY" ]; then
+            echo "::error::The repository secret IMANDRAX_API_KEY is not set (an Imandra Universe API key)."
+            exit 2
+          fi
+          ./formal/check.sh

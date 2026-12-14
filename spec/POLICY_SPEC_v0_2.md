@@ -578,6 +578,9 @@ Meaning:
 
 # 13. Temporal Semantics
 
+A trace's positions are its actions **in time order**: by `seq` when the actions carry it, else by `id` (Trace
+Spec §8.1). "Earlier", "next" and "future" below are in that order; an action's `id` is its identity only.
+
 ## 13.1 Future-time operators
 
 | Operator | Meaning |

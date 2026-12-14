@@ -7145,6 +7145,17 @@
       }
      ]
     },
+    "seq": {
+     "anyOf": [
+      {
+       "type": "integer",
+       "description": "1.15 (§8.1) - the action's place in time, lower earlier; `id` stays its identity. Every action carries one or none does (then `id` is the order), and no two share one - validate_trace refuses anything else, which a per-action schema cannot express"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
     "vg_result": {
      "anyOf": [
       {

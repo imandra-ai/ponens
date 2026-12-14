@@ -235,6 +235,7 @@ def _conformance_lookup(trace, blame_out):
         for r in e.get("results", []):
             fresh[r["artifact_id"]] = r.get("freshness")
     stale_ref = _ref_stale_index(trace)
+    when = lineage.step_time(trace)
 
     def look(ref_id, entry_symbol=None, code_symbol=None):
         cands = []
@@ -251,7 +252,7 @@ def _conformance_lookup(trace, blame_out):
             cands.append(a)
         if not cands:
             return None
-        a = max(cands, key=lambda x: (x.get("producer_action_id") or 0))
+        a = max(cands, key=lambda x: when(x.get("producer_action_id")))   # the latest in time
         aid = a.get("artifact_id")
         if stale_ref.get(aid):
             f = "out_of_date"

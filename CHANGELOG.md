@@ -7,6 +7,27 @@ This file is the single source for release news: the matching section becomes th
 notes, and the website's **/whats-new** page renders this file directly. Keep a
 `## [x.y.z]` heading per version, with `### Added` / `### Changed` / `### Fixed` subsections.
 
+## [Unreleased]
+
+An action's time order is no longer its `id`. An action may carry `seq`, its place in time; its `id` stays its
+identity, what artifacts point at. A producer whose actions keep a permanent identity but happen in another order -
+a test asked for before an edit and reported after it - no longer has to renumber `id`. A trace without `seq` is
+read exactly as before.
+
+### Added
+- **`seq`: time order apart from identity** (Trace Spec 1.15 §8.1, additive): an optional integer per action, lower
+  earlier. Every "before", "after", "next", "latest" and "later" ponens reads follows it - the temporal operators
+  (`G` and `F` under another operator, `X`, `U`, `P`, `H`, `S`, `S_last`, `P_target`, `P_chain`), data-flow order
+  (`data_flow_integrity`, the soundness check's "produced later"), the order resolutions and amendments apply in,
+  the latest result for a criterion, symbol or reference, freshness's "a later change", component identity across
+  model revisions, `checked_at_action_id`, and the viewer's action and artifact order. Lookups and references stay
+  on `id`, and messages still name a step by its `id`. The wire schema (`trace.v1_15.json`) carries `seq`; the
+  browser evaluator (`ltl.mjs`) orders by it; the IML compiler emits `time_of` (`seq`, else `id`).
+- **A trace with no one time order is refused**: `seq` on some actions only, two actions with one `seq`, or a `seq`
+  that is not an integer is a `trace validate` error (rule `time-order`), so `trace check` evaluates no policy over
+  it; an evaluator handed one returns `unknown` ("Not evaluated: the actions cannot be put in time order"), and any
+  other command that orders actions stops with that error rather than guess. The browser evaluator abstains.
+
 ## [1.22.0] — 2026-10-13
 
 A policy can be **undetermined**: when whether it holds turns on a fact the trace does not record, `trace check` says

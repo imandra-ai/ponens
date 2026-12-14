@@ -1,573 +1,189 @@
+(* 06_trace_policy_eval.iml
+   The policy evaluator.
+
+   One function, [evaluate], recursive on the syntax of the policy alone. A query names one
+   piece of syntax (a term, a set expression, an atomic predicate, a formula, or a list of
+   terms or formulas) and is answered at a list of contexts (an env: the current position
+   and the bound variables) all at once, one answer per context, in order.
+
+   Why this shape: terms, set expressions and formulas refer to each other (Count holds a
+   set expression, a set comprehension's guard is a formula, a quantifier ranges over a set
+   expression), so an evaluator written as one function per syntactic sort is one large
+   mutually recursive group with loops inside it. ImandraX proves termination of such a
+   group by inlining every member along every call path, and on the earlier evaluator
+   (reference/06_trace_policy_eval_old.iml) that never finished. Here the recursion is a
+   single function on a single argument; an operator that reads its operand at many
+   positions or bindings gathers those contexts first (06b), evaluates the operand at all
+   of them in one recursive call, and combines the answers with a list function (06a).
+
+   The meaning is the earlier evaluator's: reference/compare_eval.iml checks that the two
+   agree. *)
+
 [@@@import Policy_types, "01_trace_policy_types.iml"]
 [@@@import Policy_utils, "02_trace_policy_utils.iml"]
 [@@@import Policy_accessors, "03_trace_policy_accessors.iml"]
 [@@@import Policy_binding, "04_trace_policy_binding.iml"]
 [@@@import Policy_runtime, "05_trace_policy_runtime.iml"]
+[@@@import Policy_ops, "06a_policy_ops.iml"]
+[@@@import Policy_steps, "06b_policy_steps.iml"]
 
 open Policy_types
 open Policy_utils
 open Policy_accessors
 open Policy_binding
 open Policy_runtime
+open Policy_ops
+open Policy_steps
 
-let rec eval_term (tr : trace) (env : env) (t : term) : runtime_value =
-  match t with
-  | Var v ->
-    begin match lookup_binding v env.bindings with
-    | Some rv -> rv
-    | None ->
-      if v = "a" then
-        begin match current_action_id tr env with
-        | Some id -> RVActionId id
-        | None -> RVUnknown
-        end
-      else RVUnknown
-    end
-  | Val v -> value_to_runtime v
-  | ActionField (t1, fld) ->
-    begin match eval_term tr env t1 with
-    | RVActionId id ->
-      begin match find_action_by_id id tr.actions with
-      | Some a -> runtime_of_action_field a fld
-      | None -> RVUnknown
-      end
-    | _ -> RVUnknown
-    end
-  | ArtifactField (t1, fld) ->
-    begin match eval_term tr env t1 with
-    | RVArtifactId id ->
-      begin match find_artifact_by_id id tr.artifacts with
-      | Some a -> runtime_of_artifact_field a fld
-      | None -> RVUnknown
-      end
-    | _ -> RVUnknown
-    end
-  | Inputs t1 ->
-    begin match eval_term tr env t1 with
-    | RVActionId id ->
-      begin match find_action_by_id id tr.actions with
-      | Some a -> RVArtifactIds ((action_common_of a).inputs)
-      | None -> RVArtifactIds []
-      end
-    | _ -> RVArtifactIds []
-    end
-  | Outputs t1 ->
-    begin match eval_term tr env t1 with
-    | RVActionId id ->
-      begin match find_action_by_id id tr.actions with
-      | Some a -> RVArtifactIds ((action_common_of a).outputs)
-      | None -> RVArtifactIds []
-      end
-    | _ -> RVArtifactIds []
-    end
-  | Target t1 ->
-    begin match eval_term tr env t1 with
-    | RVActionId id ->
-      begin match find_action_by_id id tr.actions with
-      | Some a ->
-        begin match action_target_artifact_id a with
-        | Some x -> RVArtifactId x
-        | None ->
-          begin match action_target_path a with
-          | Some p -> RVString p
-          | None -> RVUnknown
-          end
-        end
-      | None -> RVUnknown
-      end
-    | _ -> RVUnknown
-    end
-  | AncestorsOf t1 ->
-    begin match eval_term tr env t1 with
-    | RVArtifactId id ->
-      let rec collect frontier visited =
-        match frontier with
-        | [] -> visited
-        | x :: rest ->
-          if mem_string x visited then collect rest visited
-          else
-            begin match find_artifact_by_id x tr.artifacts with
-            | None -> collect rest (x :: visited)
-            | Some a -> collect (append_strings (artifact_common_of a).derived_from rest) (x :: visited)
-            end
-      in
-      begin match find_artifact_by_id id tr.artifacts with
-      | Some a -> RVArtifactIds (collect (artifact_common_of a).derived_from [])
-      | None -> RVArtifactIds []
-      end
-    | _ -> RVArtifactIds []
-    end
-  | Count se ->
-    begin match eval_set_expr tr env se with
-    | RVValues xs -> RVInt (List.length xs)
-    | RVActionIds xs -> RVInt (List.length xs)
-    | RVArtifactIds xs -> RVInt (List.length xs)
-    | _ -> RVUnknown
-    end
-  | SetLiteral ts ->
-    let rec go xs =
-      match xs with
-      | [] -> []
-      | x :: rest -> eval_term tr env x :: go rest
-    in
-    RVValues (go ts)
+type query =
+  | QTerm of term
+  | QTerms of term list
+  | QSet of set_expr
+  | QPredicate of atomic_predicate
+  | QFormula of policy_formula
+  | QFormulas of policy_formula list
 
-and eval_set_expr (tr : trace) (env : env) (se : set_expr) : runtime_value =
-  match se with
-  | TermSet t ->
-    begin match eval_term tr env t with
-    | RVActionIds xs -> RVActionIds xs
-    | RVArtifactIds xs -> RVArtifactIds xs
-    | RVValues xs -> RVValues xs
-    | v -> RVValues [v]
-    end
-  | SetComprehension { binder; source; guard; body } ->
-    let source_vals =
-      match eval_set_expr tr env source with
-      | RVActionIds xs ->
-        let rec go ys =
-          match ys with
-          | [] -> []
-          | y :: rest -> RVActionId y :: go rest
-        in go xs
-      | RVArtifactIds xs ->
-        let rec go ys =
-          match ys with
-          | [] -> []
-          | y :: rest -> RVArtifactId y :: go rest
-        in go xs
-      | RVValues xs -> xs
-      | v -> [v]
-    in
-    let rec map_filter vals =
-      match vals with
-      | [] -> []
-      | v :: rest ->
-        let env' = { env with bindings = { name = binder; value = v } :: env.bindings } in
-        let keep =
-          match guard with
-          | None -> true
-          | Some g -> eval_formula_at tr env' g
-        in
-        let tail = map_filter rest in
-        if keep then eval_term tr env' body :: tail else tail
-    in
-    RVValues (map_filter source_vals)
+(* one answer per context *)
+type answer =
+  | Values of runtime_value list            (* QTerm, QSet *)
+  | ValueLists of runtime_value list list   (* QTerms *)
+  | Bools of bool list                      (* QPredicate, QFormula *)
+  | BoolLists of bool list list             (* QFormulas *)
 
-and eval_atomic_predicate (tr : trace) (env : env) (p : atomic_predicate) : bool =
-  match p with
-  | StartEvent ->
-    tr.trigger.typ = TaskReceived || tr.trigger.typ = TriggeredByEvent
-  | EndEvent ->
-    tr.outcome.typ = ProcessCompleted
-    || tr.outcome.typ = ProcessAborted
-    || tr.outcome.typ = ProcessInterrupted
-  | HasRationale t ->
-    begin match eval_term tr env t with
-    | RVActionId id ->
-      begin match find_action_by_id id tr.actions with
-      | Some a -> action_has_nonempty_rationale a
-      | None -> false
-      end
-    | _ -> false
-    end
-  | Completed t ->
-    begin match eval_term tr env t with
-    | RVActionId id ->
-      begin match find_action_by_id id tr.actions with
-      | Some a -> action_is_completed a
-      | None -> false
-      end
-    | _ -> false
-    end
-  | FailedAction t ->
-    begin match eval_term tr env t with
-    | RVActionId id ->
-      begin match find_action_by_id id tr.actions with
-      | Some a -> action_is_failed a
-      | None -> false
-      end
-    | _ -> false
-    end
-  | ActionTypeIs (t, nm) ->
-    begin match eval_term tr env t with
-    | RVActionId id ->
-      begin match find_action_by_id id tr.actions with
-      | Some a -> action_type_name a = nm
-      | None -> false
-      end
-    | _ -> false
-    end
-  | ActionCategoryIs (t, nm) ->
-    begin match eval_term tr env t with
-    | RVActionId id ->
-      begin match find_action_by_id id tr.actions with
-      | Some a -> action_category_name a = nm
-      | None -> false
-      end
-    | _ -> false
-    end
-  | ArtifactTypeIs (t, nm) ->
-    begin match eval_term tr env t with
-    | RVArtifactId id ->
-      begin match find_artifact_by_id id tr.artifacts with
-      | Some a -> artifact_type_name a = nm
-      | None -> false
-      end
-    | _ -> false
-    end
-  | ArtifactRoleIs (t, nm) ->
-    begin match eval_term tr env t with
-    | RVArtifactId id ->
-      begin match find_artifact_by_id id tr.artifacts with
-      | Some a ->
-        begin match (artifact_common_of a).artifact_role with
-        | Some FormalModelRole -> nm = "formal_model"
-        | Some ApprovedReferenceRole -> nm = "approved_reference"
-        | Some ReasoningGoalRole -> nm = "reasoning_goal"
-        | Some ReasoningResultRole -> nm = "reasoning_result"
-        | Some ProofRole -> nm = "proof"
-        | Some CounterexampleRole -> nm = "counterexample"
-        | Some StateSpaceAnalysisRole -> nm = "state_space_analysis"
-        | Some GeneratedTestRole -> nm = "generated_test"
-        | Some AuditEvidenceRole -> nm = "audit_evidence"
-        | Some (CustomArtifactRole s) -> s = nm
-        | None -> false
-        end
-      | None -> false
-      end
-    | _ -> false
-    end
-  | StatusIs (t, nm) ->
-    begin match eval_term tr env t with
-    | RVArtifactId id ->
-      begin match find_artifact_by_id id tr.artifacts with
-      | Some a ->
-        begin match runtime_of_artifact_field a ArtifactStatusField with
-        | RVString s -> s = nm
-        | _ -> false
-        end
-      | None -> false
-      end
-    | _ -> false
-    end
-  | HighStakesPath t ->
-    begin match eval_term tr env t with
-    | RVString s -> eval_builtin_predicate tr "high_stakes_path" [RVString s]
-    | RVActionId id ->
-      begin match find_action_by_id id tr.actions with
-      | Some a ->
-        begin match action_target_path a with
-        | Some s -> eval_builtin_predicate tr "high_stakes_path" [RVString s]
-        | None -> false
-        end
-      | None -> false
-      end
-    | _ -> false
-    end
-  | FormalModelArtifactPred t ->
-    begin match eval_term tr env t with
-    | RVArtifactId id ->
-      begin match find_artifact_by_id id tr.artifacts with
-      | Some a -> is_formal_model_artifact a
-      | None -> false
-      end
-    | _ -> false
-    end
-  | ApprovedReferenceArtifactPred t ->
-    begin match eval_term tr env t with
-    | RVArtifactId id ->
-      begin match find_artifact_by_id id tr.artifacts with
-      | Some a -> is_approved_reference_artifact a
-      | None -> false
-      end
-    | _ -> false
-    end
-  | ReasoningActionPred t ->
-    begin match eval_term tr env t with
-    | RVActionId id ->
-      begin match find_action_by_id id tr.actions with
-      | Some a -> is_reasoning_action a
-      | None -> false
-      end
-    | _ -> false
-    end
-  | VerificationActionPred t ->
-    begin match eval_term tr env t with
-    | RVActionId id ->
-      begin match find_action_by_id id tr.actions with
-      | Some a -> is_verification_action a
-      | None -> false
-      end
-    | _ -> false
-    end
-  | StateSpaceAnalysisActionPred t ->
-    begin match eval_term tr env t with
-    | RVActionId id ->
-      begin match find_action_by_id id tr.actions with
-      | Some a -> is_state_space_analysis_action a
-      | None -> false
-      end
-    | _ -> false
-    end
-  | StateSpaceAnalysisResultPred t ->
-    begin match eval_term tr env t with
-    | RVArtifactId id ->
-      begin match find_artifact_by_id id tr.artifacts with
-      | Some a -> is_state_space_analysis_result_artifact a
-      | None -> false
-      end
-    | _ -> false
-    end
-  | AncestorOfPred (t1, t2) ->
-    begin match (eval_term tr env t1, eval_term tr env t2) with
-    | (RVArtifactId a1, RVArtifactId a2) -> ancestor_of_artifact a1 a2 tr.artifacts
-    | _ -> false
-    end
-  | DerivedFromPred (t1, t2) ->
-    begin match (eval_term tr env t1, eval_term tr env t2) with
-    | (RVArtifactId a1, RVArtifactId a2) -> has_edge a1 a2 tr.artifacts
-    | _ -> false
-    end
-  | UpstreamOfPred (t1, t2) ->
-    begin match (eval_term tr env t1, eval_term tr env t2) with
-    | (RVArtifactId a1, RVArtifactId a2) -> ancestor_of_artifact a1 a2 tr.artifacts
-    | _ -> false
-    end
-  | PredicateApp (nm, args) ->
-    let rec eval_args xs =
-      match xs with
-      | [] -> []
-      | x :: rest -> eval_term tr env x :: eval_args rest
-    in
-    eval_builtin_predicate tr nm (eval_args args)
+let values_of (a : answer) : runtime_value list =
+  match a with Values xs -> xs | _ -> []
 
-and eval_formula_at (tr : trace) (env : env) (f : policy_formula) : bool =
-  let n = List.length tr.actions in
-  match f with
-  | True -> true
-  | False -> false
-  | Atom p -> eval_atomic_predicate tr env p
-  | Not g -> not (eval_formula_at tr env g)
-  | And gs ->
-    let rec go xs =
-      match xs with
-      | [] -> true
-      | x :: rest -> eval_formula_at tr env x && go rest
-    in go gs
-  | Or gs ->
-    let rec go xs =
-      match xs with
-      | [] -> false
-      | x :: rest -> eval_formula_at tr env x || go rest
-    in go gs
-  | Implies (g1, g2) ->
-    (not (eval_formula_at tr env g1)) || eval_formula_at tr env g2
-  | Iff (g1, g2) ->
-    eval_formula_at tr env g1 = eval_formula_at tr env g2
-  | Compare (t1, op, t2) ->
-    compare_runtime (eval_term tr env t1) op (eval_term tr env t2)
-  | Quantified { quantifier; binder; source; body } ->
-    begin match eval_set_expr tr env source with
-    | RVActionIds xs ->
-      let rec forall_ids ys =
-        match ys with
-        | [] -> true
-        | y :: rest ->
-          let env' = { env with bindings = { name = binder; value = RVActionId y } :: env.bindings } in
-          eval_formula_at tr env' body && forall_ids rest
-      in
-      let rec exists_ids ys =
-        match ys with
-        | [] -> false
-        | y :: rest ->
-          let env' = { env with bindings = { name = binder; value = RVActionId y } :: env.bindings } in
-          eval_formula_at tr env' body || exists_ids rest
-      in
-      let rec count_ids ys =
-        match ys with
-        | [] -> 0
-        | y :: rest ->
-          let env' = { env with bindings = { name = binder; value = RVActionId y } :: env.bindings } in
-          let c = count_ids rest in
-          if eval_formula_at tr env' body then c + 1 else c
-      in
-      begin match quantifier with
-      | Forall -> forall_ids xs
-      | Exists -> exists_ids xs
-      | ExistsUnique -> count_ids xs = 1
-      end
-    | RVArtifactIds xs ->
-      let rec forall_ids ys =
-        match ys with
-        | [] -> true
-        | y :: rest ->
-          let env' = { env with bindings = { name = binder; value = RVArtifactId y } :: env.bindings } in
-          eval_formula_at tr env' body && forall_ids rest
-      in
-      let rec exists_ids ys =
-        match ys with
-        | [] -> false
-        | y :: rest ->
-          let env' = { env with bindings = { name = binder; value = RVArtifactId y } :: env.bindings } in
-          eval_formula_at tr env' body || exists_ids rest
-      in
-      let rec count_ids ys =
-        match ys with
-        | [] -> 0
-        | y :: rest ->
-          let env' = { env with bindings = { name = binder; value = RVArtifactId y } :: env.bindings } in
-          let c = count_ids rest in
-          if eval_formula_at tr env' body then c + 1 else c
-      in
-      begin match quantifier with
-      | Forall -> forall_ids xs
-      | Exists -> exists_ids xs
-      | ExistsUnique -> count_ids xs = 1
-      end
-    | RVValues xs ->
-      let rec forall_vals ys =
-        match ys with
-        | [] -> true
-        | y :: rest ->
-          let env' = { env with bindings = { name = binder; value = y } :: env.bindings } in
-          eval_formula_at tr env' body && forall_vals rest
-      in
-      let rec exists_vals ys =
-        match ys with
-        | [] -> false
-        | y :: rest ->
-          let env' = { env with bindings = { name = binder; value = y } :: env.bindings } in
-          eval_formula_at tr env' body || exists_vals rest
-      in
-      let rec count_vals ys =
-        match ys with
-        | [] -> 0
-        | y :: rest ->
-          let env' = { env with bindings = { name = binder; value = y } :: env.bindings } in
-          let c = count_vals rest in
-          if eval_formula_at tr env' body then c + 1 else c
-      in
-      begin match quantifier with
-      | Forall -> forall_vals xs
-      | Exists -> exists_vals xs
-      | ExistsUnique -> count_vals xs = 1
-      end
-    | _ -> false
+let value_lists_of (a : answer) : runtime_value list list =
+  match a with ValueLists xs -> xs | _ -> []
+
+let bools_of (a : answer) : bool list =
+  match a with Bools xs -> xs | _ -> []
+
+let bool_lists_of (a : answer) : bool list list =
+  match a with BoolLists xs -> xs | _ -> []
+
+let rec evaluate (tr : trace) (q : query) (envs : env list) : answer =
+  match q with
+  | QTerm t ->
+    begin match t with
+    | Var _ | Val _ -> Values (List.map (fun e -> leaf_value tr e t) envs)
+    | ActionField (t1, fld) ->
+      Values (List.map (action_field_step tr fld) (values_of (evaluate tr (QTerm t1) envs)))
+    | ArtifactField (t1, fld) ->
+      Values (List.map (artifact_field_step tr fld) (values_of (evaluate tr (QTerm t1) envs)))
+    | Inputs t1 -> Values (List.map (inputs_step tr) (values_of (evaluate tr (QTerm t1) envs)))
+    | Outputs t1 -> Values (List.map (outputs_step tr) (values_of (evaluate tr (QTerm t1) envs)))
+    | Target t1 -> Values (List.map (target_step tr) (values_of (evaluate tr (QTerm t1) envs)))
+    | AncestorsOf t1 -> Values (List.map (ancestors_step tr) (values_of (evaluate tr (QTerm t1) envs)))
+    | Count se -> Values (List.map count_step (values_of (evaluate tr (QSet se) envs)))
+    | SetLiteral ts -> Values (List.map (fun vs -> RVValues vs) (value_lists_of (evaluate tr (QTerms ts) envs)))
     end
-  | Temporal1 (op, g) ->
-    begin match op with
-    | G ->
-      let rec loop i =
-        if i >= n then true
-        else eval_formula_at tr { env with current_pos = i } g && loop (i + 1)
-      in loop env.current_pos
-    | F ->
-      let rec loop i =
-        if i >= n then false
-        else eval_formula_at tr { env with current_pos = i } g || loop (i + 1)
-      in loop env.current_pos
-    | X ->
-      if env.current_pos + 1 >= n then false
-      else eval_formula_at tr { env with current_pos = env.current_pos + 1 } g
-    | P ->
-      let rec loop i =
-        if i < 0 then false
-        else eval_formula_at tr { env with current_pos = i } g || loop (i - 1)
-      in loop (env.current_pos - 1)
-    | H ->
-      let rec loop i =
-        if i < 0 then true
-        else eval_formula_at tr { env with current_pos = i } g && loop (i - 1)
-      in loop (env.current_pos - 1)
-    | PTarget ->
-      begin match current_action tr env with
-      | None -> false
-      | Some cur ->
-        let rec loop i =
-          if i < 0 then false
-          else match nth_action i tr.actions with
-          | Some prev ->
-            if actions_same_target prev cur
-            then eval_formula_at tr { env with current_pos = i } g || loop (i - 1)
-            else loop (i - 1)
-          | None -> false
-        in loop (env.current_pos - 1)
-      end
-    | HTarget ->
-      begin match current_action tr env with
-      | None -> true
-      | Some cur ->
-        let rec loop i =
-          if i < 0 then true
-          else match nth_action i tr.actions with
-          | Some prev ->
-            if actions_same_target prev cur
-            then eval_formula_at tr { env with current_pos = i } g && loop (i - 1)
-            else loop (i - 1)
-          | None -> true
-        in loop (env.current_pos - 1)
-      end
-    | PChain ->
-      begin match current_action tr env with
-      | None -> false
-      | Some cur ->
-        let rec loop i =
-          if i < 0 then false
-          else match nth_action i tr.actions with
-          | Some prev ->
-            if actions_same_chain tr prev cur
-            then eval_formula_at tr { env with current_pos = i } g || loop (i - 1)
-            else loop (i - 1)
-          | None -> false
-        in loop (env.current_pos - 1)
-      end
-    | HChain ->
-      begin match current_action tr env with
-      | None -> true
-      | Some cur ->
-        let rec loop i =
-          if i < 0 then true
-          else match nth_action i tr.actions with
-          | Some prev ->
-            if actions_same_chain tr prev cur
-            then eval_formula_at tr { env with current_pos = i } g && loop (i - 1)
-            else loop (i - 1)
-          | None -> true
-        in loop (env.current_pos - 1)
-      end
+  | QTerms ts ->
+    begin match ts with
+    | [] -> ValueLists (List.map (fun _ -> []) envs)
+    | x :: rest ->
+      ValueLists (map2 (fun v vs -> v :: vs)
+                    (values_of (evaluate tr (QTerm x) envs))
+                    (value_lists_of (evaluate tr (QTerms rest) envs)))
     end
-  | Temporal2 (op, g1, g2) ->
-    begin match op with
-    | U ->
-      let rec loop i =
-        if i >= n then false
-        else if eval_formula_at tr { env with current_pos = i } g2 then true
-        else if eval_formula_at tr { env with current_pos = i } g1 then loop (i + 1)
-        else false
-      in loop env.current_pos
-    | S ->
-      let rec loop i =
-        if i < 0 then false
-        else if eval_formula_at tr { env with current_pos = i } g2 then true
-        else if eval_formula_at tr { env with current_pos = i } g1 then loop (i - 1)
-        else false
-      in loop env.current_pos
-    | SLast ->
-      let rec find_last i =
-        if i < 0 then None
-        else if eval_formula_at tr { env with current_pos = i } g2 then Some i
-        else find_last (i - 1)
+  | QSet se ->
+    begin match se with
+    | TermSet t -> Values (List.map set_of_value (values_of (evaluate tr (QTerm t) envs)))
+    | SetComprehension { binder; source; guard; body } ->
+      (* per context: the source's values, each bound to [binder]; kept where the guard holds *)
+      let domains = List.map comprehension_domain (values_of (evaluate tr (QSet source) envs)) in
+      let groups = bound_contexts envs binder domains in
+      let inner = flatten groups in
+      let keep =
+        match guard with
+        | None -> List.map (fun _ -> true) inner
+        | Some g -> bools_of (evaluate tr (QFormula g) inner)
       in
-      begin match find_last (env.current_pos - 1) with
-      | None -> false
-      | Some k ->
-        let rec all_since i =
-          if i <= k then true
-          else eval_formula_at tr { env with current_pos = i } g1 && all_since (i - 1)
-        in all_since (env.current_pos - 1)
-      end
+      let bodies = values_of (evaluate tr (QTerm body) inner) in
+      let ks = lengths groups in
+      Values (map2 (fun k b -> RVValues (select k b)) (regroup ks keep) (regroup ks bodies))
     end
+  | QPredicate p ->
+    begin match p with
+    | StartEvent | EndEvent -> Bools (List.map (fun _ -> predicate0_holds tr p) envs)
+    | ActionTypeIs (t, _) | ActionCategoryIs (t, _) | ArtifactTypeIs (t, _)
+    | ArtifactRoleIs (t, _) | StatusIs (t, _) | HighStakesPath t | HasRationale t
+    | Completed t | FailedAction t | FormalModelArtifactPred t
+    | ApprovedReferenceArtifactPred t | ReasoningActionPred t | VerificationActionPred t
+    | StateSpaceAnalysisActionPred t | StateSpaceAnalysisResultPred t ->
+      Bools (List.map (predicate1_holds tr p) (values_of (evaluate tr (QTerm t) envs)))
+    | AncestorOfPred (t1, t2) | DerivedFromPred (t1, t2) | UpstreamOfPred (t1, t2) ->
+      Bools (map2 (predicate2_holds tr p)
+               (values_of (evaluate tr (QTerm t1) envs))
+               (values_of (evaluate tr (QTerm t2) envs)))
+    | PredicateApp (nm, args) ->
+      Bools (List.map (eval_builtin_predicate tr nm) (value_lists_of (evaluate tr (QTerms args) envs)))
+    end
+  | QFormula f ->
+    begin match f with
+    | True -> Bools (List.map (fun _ -> true) envs)
+    | False -> Bools (List.map (fun _ -> false) envs)
+    | Atom p -> evaluate tr (QPredicate p) envs
+    | Not g -> Bools (List.map not (bools_of (evaluate tr (QFormula g) envs)))
+    | And gs -> Bools (List.map g_all (bool_lists_of (evaluate tr (QFormulas gs) envs)))
+    | Or gs -> Bools (List.map f_some (bool_lists_of (evaluate tr (QFormulas gs) envs)))
+    | Implies (g1, g2) ->
+      Bools (map2 (fun a b -> (not a) || b)
+               (bools_of (evaluate tr (QFormula g1) envs)) (bools_of (evaluate tr (QFormula g2) envs)))
+    | Iff (g1, g2) ->
+      Bools (map2 (fun a b -> a = b)
+               (bools_of (evaluate tr (QFormula g1) envs)) (bools_of (evaluate tr (QFormula g2) envs)))
+    | Compare (t1, op, t2) ->
+      Bools (map2 (fun a b -> compare_runtime a op b)
+               (values_of (evaluate tr (QTerm t1) envs)) (values_of (evaluate tr (QTerm t2) envs)))
+    | Quantified { quantifier; binder; source; body } ->
+      let domains = List.map quantifier_domain (values_of (evaluate tr (QSet source) envs)) in
+      let groups = domain_contexts envs binder domains in
+      let answers = regroup (lengths groups) (bools_of (evaluate tr (QFormula body) (flatten groups))) in
+      Bools (map2 (quantify quantifier) domains answers)
+    | Temporal1 (op, g) ->
+      let groups = List.map (temporal1_contexts tr op) envs in
+      let answers = regroup (lengths groups) (bools_of (evaluate tr (QFormula g) (flatten groups))) in
+      Bools (List.map (temporal1_combine op) answers)
+    | Temporal2 (op, g1, g2) ->
+      let groups = List.map (temporal2_contexts tr op) envs in
+      let ks = lengths groups in
+      let inner = flatten groups in
+      Bools (map2 until_holds
+               (regroup ks (bools_of (evaluate tr (QFormula g1) inner)))
+               (regroup ks (bools_of (evaluate tr (QFormula g2) inner))))
+    end
+  | QFormulas gs ->
+    begin match gs with
+    | [] -> BoolLists (List.map (fun _ -> []) envs)
+    | x :: rest ->
+      BoolLists (map2 (fun b bs -> b :: bs)
+                   (bools_of (evaluate tr (QFormula x) envs))
+                   (bool_lists_of (evaluate tr (QFormulas rest) envs)))
+    end
+[@@adm q]
+
+(* ---- the evaluator at one context (the earlier entry points) ---- *)
+
+let eval_term (tr : trace) (env : env) (t : term) : runtime_value =
+  match values_of (evaluate tr (QTerm t) [env]) with
+  | v :: _ -> v
+  | [] -> RVUnknown
+
+let eval_set_expr (tr : trace) (env : env) (se : set_expr) : runtime_value =
+  match values_of (evaluate tr (QSet se) [env]) with
+  | v :: _ -> v
+  | [] -> RVUnknown
+
+let eval_atomic_predicate (tr : trace) (env : env) (p : atomic_predicate) : bool =
+  match bools_of (evaluate tr (QPredicate p) [env]) with
+  | b :: _ -> b
+  | [] -> false
+
+let eval_formula_at (tr : trace) (env : env) (f : policy_formula) : bool =
+  match bools_of (evaluate tr (QFormula f) [env]) with
+  | b :: _ -> b
+  | [] -> false
 
 let satisfies_formula (tr : trace) (f : policy_formula) : bool =
   eval_formula_at tr { current_pos = 0; bindings = [] } f

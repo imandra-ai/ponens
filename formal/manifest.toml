@@ -23,9 +23,56 @@ pos = 195
 
 # ---- Reference model: the trace + policy vocabulary (not a single-property model) ----
 # A layered, executable IML model of the trace/policy types + evaluator (read 01 -> 09);
-# the vocabulary the specs project to a wire format. Excluded from the PO tally above.
+# the vocabulary the specs project to a wire format. Excluded from the PO tally above, but
+# every file is checked by check.sh (the [[reference_file]] blocks below), each under the
+# same time limit, so a file that stops finishing fails the gate. A file's `pos` counts the
+# POs of what it imports as well, as imandrax-cli reports them.
 [[reference_model]]
 path = "trace-policy-model/"
 title = "Trace + policy reference model"
 paper = "§3 (trace format), §6 (policies)"
 conforms = "TRACE_SPEC + POLICY_SPEC (spec/)"
+
+[[reference_file]]
+path = "trace-policy-model/01_trace_policy_types.iml"
+pos = 59
+
+[[reference_file]]
+path = "trace-policy-model/02_trace_policy_utils.iml"
+pos = 66
+
+[[reference_file]]
+path = "trace-policy-model/03_trace_policy_accessors.iml"
+pos = 75
+
+[[reference_file]]
+path = "trace-policy-model/04_trace_policy_binding.iml"
+pos = 82
+
+[[reference_file]]
+path = "trace-policy-model/05_trace_policy_runtime.iml"
+pos = 82
+
+[[reference_file]]
+path = "trace-policy-model/06a_policy_ops.iml"
+pos = 76
+
+[[reference_file]]
+path = "trace-policy-model/06b_policy_steps.iml"
+pos = 118
+
+[[reference_file]]
+path = "trace-policy-model/06_trace_policy_eval.iml"
+pos = 177
+
+[[reference_file]]
+path = "trace-policy-model/07_trace_policy_library.iml"
+pos = 65
+
+[[reference_file]]
+path = "trace-policy-model/08_trace_policy_properties.iml"
+pos = 111
+
+[[reference_file]]
+path = "trace-policy-model/09_trace_policy_examples.iml"
+pos = 221

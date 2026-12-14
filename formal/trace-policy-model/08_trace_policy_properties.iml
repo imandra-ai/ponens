@@ -224,3 +224,41 @@ let prop_contested_never_done (rs : verification_result_status) (fr : freshness)
 let prop_contested_is_blocked (rs : verification_result_status) (fr : freshness)
                               (contested : bool) : bool =
   not contested || (resolve_property_status_contested rs fr contested = AcceptBlocked)
+
+(* ── The properties above, proved for all inputs ────────────────────────────── *)
+
+theorem prop_fresh_implies_task_match_holds (stored : reasoning_fingerprint) (current : reasoning_fingerprint option) =
+  prop_fresh_implies_task_match stored current
+[@@by auto]
+
+theorem prop_detached_iff_target_absent_holds (stored : reasoning_fingerprint) (current : reasoning_fingerprint option) =
+  prop_detached_iff_target_absent stored current
+[@@by auto]
+
+theorem prop_stale_or_detached_not_evidence_holds (stored : reasoning_fingerprint) (current : reasoning_fingerprint option) =
+  prop_stale_or_detached_not_evidence stored current
+[@@by auto]
+
+theorem prop_evidence_iff_fresh_holds (stored : reasoning_fingerprint) (current : reasoning_fingerprint option) =
+  prop_evidence_iff_fresh stored current
+[@@by auto]
+
+theorem prop_property_done_requires_fresh_holds (rs : verification_result_status) (fr : freshness) =
+  prop_property_done_requires_fresh rs fr
+[@@by auto]
+
+theorem prop_property_done_requires_proved_holds (rs : verification_result_status) (fr : freshness) =
+  prop_property_done_requires_proved rs fr
+[@@by auto]
+
+theorem prop_no_acceptdone_over_nonfresh_holds (rs : verification_result_status) (stored : reasoning_fingerprint) (current : reasoning_fingerprint option) =
+  prop_no_acceptdone_over_nonfresh rs stored current
+[@@by auto]
+
+theorem prop_contested_never_done_holds (rs : verification_result_status) (fr : freshness) (contested : bool) =
+  prop_contested_never_done rs fr contested
+[@@by auto]
+
+theorem prop_contested_is_blocked_holds (rs : verification_result_status) (fr : freshness) (contested : bool) =
+  prop_contested_is_blocked rs fr contested
+[@@by auto]

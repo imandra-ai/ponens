@@ -1,0 +1,387 @@
+(* 06b_policy_steps.iml
+   One step of the evaluator at a time, with every recursive part already evaluated.
+
+   Each function here takes the values the evaluator (06) has already computed for the
+   sub-terms of one node and gives that node's value. None of them is recursive with
+   the evaluator, so the evaluator's own recursion is on the syntax of the policy alone.
+   The bodies are the per-node cases of the earlier evaluator, unchanged, with the
+   sub-term's value passed in as [v] (or [v1], [v2]). *)
+
+[@@@import Policy_types, "01_trace_policy_types.iml"]
+[@@@import Policy_utils, "02_trace_policy_utils.iml"]
+[@@@import Policy_accessors, "03_trace_policy_accessors.iml"]
+[@@@import Policy_binding, "04_trace_policy_binding.iml"]
+[@@@import Policy_runtime, "05_trace_policy_runtime.iml"]
+[@@@import Policy_ops, "06a_policy_ops.iml"]
+
+open Policy_types
+open Policy_utils
+open Policy_accessors
+open Policy_binding
+open Policy_runtime
+open Policy_ops
+
+(* ---- terms ---- *)
+
+(* Var and Val: the leaves. "a" is the current action unless bound. *)
+let leaf_value (tr : trace) (env : env) (t : term) : runtime_value =
+  match t with
+  | Var v ->
+    begin match lookup_binding v env.bindings with
+    | Some rv -> rv
+    | None ->
+      if v = "a" then
+        begin match current_action_id tr env with
+        | Some id -> RVActionId id
+        | None -> RVUnknown
+        end
+      else RVUnknown
+    end
+  | Val v -> value_to_runtime v
+  | _ -> RVUnknown
+
+(* A term read off the action (or artifact) its argument names; [missing] when the argument
+   is not such an id or names none. *)
+let from_action (tr : trace) (v : runtime_value) (missing : runtime_value)
+    (read : action -> runtime_value) : runtime_value =
+  match v with
+  | RVActionId id ->
+    begin match find_action_by_id id tr.actions with
+    | Some a -> read a
+    | None -> missing
+    end
+  | _ -> missing
+
+let from_artifact (tr : trace) (v : runtime_value) (missing : runtime_value)
+    (read : artifact -> runtime_value) : runtime_value =
+  match v with
+  | RVArtifactId id ->
+    begin match find_artifact_by_id id tr.artifacts with
+    | Some a -> read a
+    | None -> missing
+    end
+  | _ -> missing
+
+let action_field_step (tr : trace) (fld : action_field) (v : runtime_value) : runtime_value =
+  from_action tr v RVUnknown (fun a -> runtime_of_action_field a fld)
+
+let artifact_field_step (tr : trace) (fld : artifact_field) (v : runtime_value) : runtime_value =
+  from_artifact tr v RVUnknown (fun a -> runtime_of_artifact_field a fld)
+
+let inputs_step (tr : trace) (v : runtime_value) : runtime_value =
+  from_action tr v (RVArtifactIds []) (fun a -> RVArtifactIds ((action_common_of a).inputs))
+
+let outputs_step (tr : trace) (v : runtime_value) : runtime_value =
+  from_action tr v (RVArtifactIds []) (fun a -> RVArtifactIds ((action_common_of a).outputs))
+
+(* an action's target: its target artifact, else its target path *)
+let target_step (tr : trace) (v : runtime_value) : runtime_value =
+  from_action tr v RVUnknown (fun a ->
+    match action_target_artifact_id a with
+    | Some x -> RVArtifactId x
+    | None ->
+      begin match action_target_path a with
+      | Some p -> RVString p
+      | None -> RVUnknown
+      end)
+
+(* ---- AncestorsOf ----
+   Every artifact id reachable backwards along derived_from from the frontier (a
+   depth-first walk; the result lists the newest visit first). It terminates because each
+   step either drops a frontier entry or visits an artifact of [arts] not visited before:
+   the measure is (artifacts not yet visited, frontier length), lexicographically. *)
+
+let rec unvisited_count (arts : artifact list) (visited : string list) : int =
+  match arts with
+  | [] -> 0
+  | a :: rest ->
+    (if mem_string (artifact_id_of a) visited then 0 else 1) + unvisited_count rest visited
+
+lemma unvisited_count_nonneg (arts : artifact list) (visited : string list) =
+  unvisited_count arts visited >= 0
+[@@by induct ~on_vars:["arts"] ()]
+
+let rec count_id (x : string) (arts : artifact list) : int =
+  match arts with
+  | [] -> 0
+  | a :: rest -> (if artifact_id_of a = x then 1 else 0) + count_id x rest
+
+lemma unvisited_count_cons (arts : artifact list) (x : string) (visited : string list) =
+  unvisited_count arts (x :: visited)
+  = (if mem_string x visited then unvisited_count arts visited
+     else unvisited_count arts visited - count_id x arts)
+[@@by induct ~on_vars:["arts"] ()]
+
+lemma count_id_absent (arts : artifact list) (x : string) =
+  find_artifact_by_id x arts = None ==> count_id x arts = 0
+[@@by induct ~on_vars:["arts"] ()]
+
+lemma count_id_nonneg (arts : artifact list) (x : string) =
+  count_id x arts >= 0
+[@@by induct ~on_vars:["arts"] ()] [@@fc]
+
+lemma count_id_present (arts : artifact list) (x : string) =
+  find_artifact_by_id x arts <> None ==> count_id x arts >= 1
+[@@by induct ~on_vars:["arts"] ()]
+
+let parents_of (arts : artifact list) (x : string) : string list =
+  match find_artifact_by_id x arts with
+  | Some a -> (artifact_common_of a).derived_from
+  | None -> []
+
+let collect_measure (arts : artifact list) (frontier : string list) (visited : string list) : Ordinal.t =
+  Ordinal.pair (Ordinal.of_int (unvisited_count arts visited)) (Ordinal.of_int (List.length frontier))
+
+lemma collect_measure_visit (arts : artifact list) (x : string) (rest : string list)
+    (parents : string list) (visited : string list) =
+  find_artifact_by_id x arts <> None && not (mem_string x visited)
+  ==> Ordinal.(collect_measure arts (append_strings parents rest) (x :: visited)
+               << collect_measure arts (x :: rest) visited)
+[@@by [%use unvisited_count_cons arts x visited] @> [%use count_id_present arts x]
+      @> [%use unvisited_count_nonneg arts (x :: visited)] @> auto]
+
+lemma collect_measure_absent (arts : artifact list) (x : string) (rest : string list)
+    (visited : string list) =
+  find_artifact_by_id x arts = None && not (mem_string x visited)
+  ==> Ordinal.(collect_measure arts rest (x :: visited) << collect_measure arts (x :: rest) visited)
+[@@by [%use unvisited_count_cons arts x visited] @> [%use count_id_absent arts x]
+      @> [%use unvisited_count_nonneg arts visited] @> auto]
+
+lemma collect_measure_seen (arts : artifact list) (x : string) (rest : string list)
+    (visited : string list) =
+  Ordinal.(collect_measure arts rest visited << collect_measure arts (x :: rest) visited)
+[@@by [%use unvisited_count_nonneg arts visited] @> auto]
+
+let rec collect_ancestors (arts : artifact list) (frontier : string list) (visited : string list)
+  : string list =
+  match frontier with
+  | [] -> visited
+  | x :: rest ->
+    if mem_string x visited then collect_ancestors arts rest visited
+    else if find_artifact_by_id x arts = None then collect_ancestors arts rest (x :: visited)
+    else collect_ancestors arts (append_strings (parents_of arts x) rest) (x :: visited)
+[@@measure collect_measure arts frontier visited]
+[@@by [%use collect_measure_visit arts (List.hd frontier) (List.tl frontier)
+          (parents_of arts (List.hd frontier)) visited]
+      @> [%use collect_measure_absent arts (List.hd frontier) (List.tl frontier) visited]
+      @> [%use collect_measure_seen arts (List.hd frontier) (List.tl frontier) visited]
+      @> auto]
+
+
+let ancestors_step (tr : trace) (v : runtime_value) : runtime_value =
+  from_artifact tr v (RVArtifactIds []) (fun a ->
+    RVArtifactIds (collect_ancestors tr.artifacts (artifact_common_of a).derived_from []))
+
+(* ---- sets ---- *)
+
+let count_step (v : runtime_value) : runtime_value =
+  match v with
+  | RVValues xs -> RVInt (List.length xs)
+  | RVActionIds xs -> RVInt (List.length xs)
+  | RVArtifactIds xs -> RVInt (List.length xs)
+  | _ -> RVUnknown
+
+(* TermSet: a term read as a set *)
+let set_of_value (v : runtime_value) : runtime_value =
+  match v with
+  | RVActionIds xs -> RVActionIds xs
+  | RVArtifactIds xs -> RVArtifactIds xs
+  | RVValues xs -> RVValues xs
+  | v -> RVValues [v]
+
+let rec action_ids_as_values (xs : int list) : runtime_value list =
+  match xs with
+  | [] -> []
+  | y :: rest -> RVActionId y :: action_ids_as_values rest
+
+let rec artifact_ids_as_values (xs : string list) : runtime_value list =
+  match xs with
+  | [] -> []
+  | y :: rest -> RVArtifactId y :: artifact_ids_as_values rest
+
+(* The values a quantifier's binder ranges over; None when the source is not a set,
+   and the quantified formula is then false. *)
+let quantifier_domain (v : runtime_value) : runtime_value list option =
+  match v with
+  | RVActionIds xs -> Some (action_ids_as_values xs)
+  | RVArtifactIds xs -> Some (artifact_ids_as_values xs)
+  | RVValues xs -> Some xs
+  | _ -> None
+
+(* The values a set comprehension's binder ranges over; a non-set is a singleton. *)
+let comprehension_domain (v : runtime_value) : runtime_value list =
+  match quantifier_domain v with
+  | Some xs -> xs
+  | None -> [v]
+
+let quantify (q : quantifier) (domain : runtime_value list option) (bs : bool list) : bool =
+  match domain with
+  | None -> false
+  | Some _ ->
+    begin match q with
+    | Forall -> g_all bs
+    | Exists -> f_some bs
+    | ExistsUnique -> count_true bs = 1
+    end
+
+let rec domain_contexts (envs : env list) (binder : var) (domains : runtime_value list option list)
+  : env list list =
+  match envs, domains with
+  | e :: er, d :: dr ->
+    (match d with Some vs -> bind_each e binder vs | None -> [])
+    :: domain_contexts er binder dr
+  | _ -> []
+
+let rec bound_contexts (envs : env list) (binder : var) (domains : runtime_value list list)
+  : env list list =
+  match envs, domains with
+  | e :: er, vs :: dr -> bind_each e binder vs :: bound_contexts er binder dr
+  | _ -> []
+
+(* ---- predicates ---- *)
+
+(* The atomic predicates that read no term: they depend on the trace alone. *)
+let predicate0_holds (tr : trace) (p : atomic_predicate) : bool =
+  match p with
+  | StartEvent ->
+    tr.trigger.typ = TaskReceived || tr.trigger.typ = TriggeredByEvent
+  | EndEvent ->
+    tr.outcome.typ = ProcessCompleted
+    || tr.outcome.typ = ProcessAborted
+    || tr.outcome.typ = ProcessInterrupted
+  | _ -> false
+
+(* Most predicates over one term look its value up as an action or an artifact of the
+   trace and test what they find; a value that is not such an id, or names none, is false. *)
+let on_action (tr : trace) (v : runtime_value) (test : action -> bool) : bool =
+  match v with
+  | RVActionId id ->
+    begin match find_action_by_id id tr.actions with
+    | Some a -> test a
+    | None -> false
+    end
+  | _ -> false
+
+let on_artifact (tr : trace) (v : runtime_value) (test : artifact -> bool) : bool =
+  match v with
+  | RVArtifactId id ->
+    begin match find_artifact_by_id id tr.artifacts with
+    | Some a -> test a
+    | None -> false
+    end
+  | _ -> false
+
+let role_is (nm : string) (r : artifact_role option) : bool =
+  match r with
+  | Some FormalModelRole -> nm = "formal_model"
+  | Some ApprovedReferenceRole -> nm = "approved_reference"
+  | Some ReasoningGoalRole -> nm = "reasoning_goal"
+  | Some ReasoningResultRole -> nm = "reasoning_result"
+  | Some ProofRole -> nm = "proof"
+  | Some CounterexampleRole -> nm = "counterexample"
+  | Some StateSpaceAnalysisRole -> nm = "state_space_analysis"
+  | Some GeneratedTestRole -> nm = "generated_test"
+  | Some AuditEvidenceRole -> nm = "audit_evidence"
+  | Some (CustomArtifactRole s) -> s = nm
+  | None -> false
+
+let status_is (nm : string) (a : artifact) : bool =
+  match runtime_of_artifact_field a ArtifactStatusField with
+  | RVString s -> s = nm
+  | _ -> false
+
+let high_stakes (tr : trace) (s : string) : bool =
+  eval_builtin_predicate tr "high_stakes_path" [RVString s]
+
+(* The atomic predicates over one term, given that term's value [v]. *)
+let predicate1_holds (tr : trace) (p : atomic_predicate) (v : runtime_value) : bool =
+  match p with
+  | HasRationale _ -> on_action tr v action_has_nonempty_rationale
+  | Completed _ -> on_action tr v action_is_completed
+  | FailedAction _ -> on_action tr v action_is_failed
+  | ActionTypeIs (_, nm) -> on_action tr v (fun a -> action_type_name a = nm)
+  | ActionCategoryIs (_, nm) -> on_action tr v (fun a -> action_category_name a = nm)
+  | ReasoningActionPred _ -> on_action tr v is_reasoning_action
+  | VerificationActionPred _ -> on_action tr v is_verification_action
+  | StateSpaceAnalysisActionPred _ -> on_action tr v is_state_space_analysis_action
+  | ArtifactTypeIs (_, nm) -> on_artifact tr v (fun a -> artifact_type_name a = nm)
+  | ArtifactRoleIs (_, nm) -> on_artifact tr v (fun a -> role_is nm (artifact_common_of a).artifact_role)
+  | StatusIs (_, nm) -> on_artifact tr v (status_is nm)
+  | FormalModelArtifactPred _ -> on_artifact tr v is_formal_model_artifact
+  | ApprovedReferenceArtifactPred _ -> on_artifact tr v is_approved_reference_artifact
+  | StateSpaceAnalysisResultPred _ -> on_artifact tr v is_state_space_analysis_result_artifact
+  | HighStakesPath _ ->
+    (* a path, or an action read for its target path *)
+    begin match v with
+    | RVString s -> high_stakes tr s
+    | RVActionId _ ->
+      on_action tr v (fun a ->
+        match action_target_path a with
+        | Some s -> high_stakes tr s
+        | None -> false)
+    | _ -> false
+    end
+  | _ -> false
+
+(* The atomic predicates over two terms, given their values [v1] and [v2]. *)
+let predicate2_holds (tr : trace) (p : atomic_predicate) (v1 : runtime_value) (v2 : runtime_value) : bool =
+  match v1, v2 with
+  | RVArtifactId a1, RVArtifactId a2 ->
+    begin match p with
+    | AncestorOfPred _ -> ancestor_of_artifact a1 a2 tr.artifacts
+    | DerivedFromPred _ -> has_edge a1 a2 tr.artifacts
+    | UpstreamOfPred _ -> ancestor_of_artifact a1 a2 tr.artifacts
+    | _ -> false
+    end
+  | _ -> false
+
+(* ---- temporal operators: where the operand is read ---- *)
+
+(* PTarget/HTarget read earlier actions on the same target, PChain/HChain earlier actions
+   in the same chain. Walking down from [i], a position past the end of the trace ends
+   the walk. *)
+let related_actions (tr : trace) (by_chain : bool) (prev : action) (cur : action) : bool =
+  if by_chain then actions_same_chain tr prev cur else actions_same_target prev cur
+
+let rec related_positions (tr : trace) (by_chain : bool) (cur : action) (i : int) : int list =
+  if i < 0 then []
+  else match nth_action i tr.actions with
+    | None -> []
+    | Some prev ->
+      if related_actions tr by_chain prev cur
+      then i :: related_positions tr by_chain cur (i - 1)
+      else related_positions tr by_chain cur (i - 1)
+[@@measure Ordinal.of_int (i + 1)]
+
+let related_contexts (tr : trace) (by_chain : bool) (e : env) : env list =
+  match current_action tr e with
+  | None -> []
+  | Some cur -> at_positions e (related_positions tr by_chain cur (e.current_pos - 1))
+
+(* The contexts a unary temporal operator reads its operand at, from context [e]. *)
+let temporal1_contexts (tr : trace) (op : temporal_unary) (e : env) : env list =
+  let n = List.length tr.actions in
+  match op with
+  | G -> at_positions e (positions_up e.current_pos n)
+  | F -> at_positions e (positions_up e.current_pos n)
+  | X -> if e.current_pos + 1 >= n then [] else [at_position e (e.current_pos + 1)]
+  | P -> at_positions e (positions_down (e.current_pos - 1))
+  | H -> at_positions e (positions_down (e.current_pos - 1))
+  | PTarget -> related_contexts tr false e
+  | HTarget -> related_contexts tr false e
+  | PChain -> related_contexts tr true e
+  | HChain -> related_contexts tr true e
+
+(* How a unary temporal operator combines its operand's answers at those contexts. *)
+let temporal1_combine (op : temporal_unary) (bs : bool list) : bool =
+  match op with
+  | G | H | HTarget | HChain -> g_all bs
+  | F | X | P | PTarget | PChain -> f_some bs
+
+(* The contexts a binary temporal operator reads both operands at, in scan order:
+   U forward from here, S backward from here, SLast backward from the position before. *)
+let temporal2_contexts (tr : trace) (op : temporal_binary) (e : env) : env list =
+  match op with
+  | U -> at_positions e (positions_up e.current_pos (List.length tr.actions))
+  | S -> at_positions e (positions_down e.current_pos)
+  | SLast -> at_positions e (positions_down (e.current_pos - 1))

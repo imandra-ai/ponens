@@ -1,0 +1,144 @@
+(* reference/compare_eval.iml
+   The new evaluator (../06_trace_policy_eval.iml) against the earlier one
+   (06_trace_policy_eval_old.iml): both are run on every example trace of 09, at every
+   position, on 09's and 07's policy formulas and on every formula of a bounded family
+   built from the operators below; the result is the list of disagreements, which must be
+   empty. Run it with ./compare.sh (outside the gate: the old evaluator has no termination
+   proof). *)
+
+[@@@import Policy_types, "../01_trace_policy_types.iml"]
+[@@@import Policy_old, "06_trace_policy_eval_old.iml"]
+[@@@import Policy_eval, "../06_trace_policy_eval.iml"]
+[@@@import Policy_library, "../07_trace_policy_library.iml"]
+[@@@import Policy_examples, "../09_trace_policy_examples.iml"]
+
+open Policy_types
+
+let traces : trace list =
+  [ Policy_examples.good_trace
+  ; Policy_examples.bad_trace_missing_rationale
+  ; Policy_examples.bad_trace_no_tests_before_commit
+  ; Policy_examples.bad_trace_invalid_goal_target ]
+
+(* ---- the bounded family ---- *)
+
+let a : term = Var "a"
+let x : term = Var "x"
+
+let terms : term list =
+  [ a; x; Val (VInt 3); Val (VString "a_model")
+  ; ActionField (a, ActionIdField); ActionField (a, ActionTypeField)
+  ; ActionField (a, ActionTargetArtifactIdField); ActionField (a, ActionOutputCountField)
+  ; ArtifactField (x, ArtifactIdField); ArtifactField (x, ArtifactTypeField)
+  ; Inputs a; Outputs a; Target a; AncestorsOf (Target a); AncestorsOf x
+  ; Count (TermSet (Outputs a)); Count (TermSet (AncestorsOf (Target a)))
+  ; SetLiteral [a; Val (VInt 1)]
+  ; Count (SetComprehension { binder = "x"; source = TermSet (AncestorsOf (Target a));
+                              guard = Some (Atom (ArtifactTypeIs (x, "FormalModel"))); body = x })
+  ; Count (SetComprehension { binder = "x"; source = TermSet (Val (VInt 1)); guard = None; body = x }) ]
+
+let atoms : policy_formula list =
+  [ True; False; Atom StartEvent; Atom EndEvent
+  ; Atom (HasRationale a); Atom (Completed a); Atom (FailedAction a)
+  ; Atom (ActionTypeIs (a, "RunTests")); Atom (ActionTypeIs (a, "GitCommit"))
+  ; Atom (ActionCategoryIs (a, "reasoning")); Atom (ReasoningActionPred a)
+  ; Atom (HighStakesPath a); Atom (HighStakesPath (Target a))
+  ; Atom (FormalModelArtifactPred (Target a)); Atom (ArtifactRoleIs (Target a, "formal_model"))
+  ; Atom (StatusIs (Target a, "proved"))
+  ; Atom (AncestorOfPred (Val (VString "a_model"), Target a))
+  ; Atom (DerivedFromPred (Val (VString "a_model"), Target a))
+  ; Atom (PredicateApp ("formal_model_artifact", [Target a]))
+  ; Compare (ActionField (a, ActionIdField), Lt, Val (VInt 4))
+  ; Compare (Count (TermSet (AncestorsOf (Target a))), Ge, Val (VInt 1))
+  ; Compare (Target a, In, AncestorsOf (Target a))
+  ; Quantified { quantifier = Forall; binder = "x"; source = TermSet (AncestorsOf (Target a));
+                 body = Atom (FormalModelArtifactPred x) }
+  ; Quantified { quantifier = Exists; binder = "x"; source = TermSet (Outputs a);
+                 body = Atom (ArtifactTypeIs (x, "IMLModel")) }
+  ; Quantified { quantifier = ExistsUnique; binder = "x"; source = TermSet (AncestorsOf (Target a));
+                 body = Atom (ArtifactRoleIs (x, "formal_model")) } ]
+
+let unary_ops : temporal_unary list = [G; F; X; P; H; PTarget; PChain; HTarget; HChain]
+let binary_ops : temporal_binary list = [U; S; SLast]
+
+let wrap1 (g : policy_formula) : policy_formula list =
+  Not g :: List.map (fun op -> Temporal1 (op, g)) unary_ops
+
+let wrap2 (g1 : policy_formula) (g2 : policy_formula) : policy_formula list =
+  [And [g1; g2]; Or [g1; g2]; Implies (g1, g2); Iff (g1, g2)]
+  @ List.map (fun op -> Temporal2 (op, g1, g2)) binary_ops
+
+let rec concat_map (f : 'a -> 'b list) (xs : 'a list) : 'b list =
+  match xs with
+  | [] -> []
+  | y :: rest -> f y @ concat_map f rest
+
+let small_atoms : policy_formula list =
+  [ Atom (HasRationale a); Atom (ActionTypeIs (a, "RunTests")); Atom (ActionTypeIs (a, "GitCommit"))
+  ; Atom (Completed a); Compare (ActionField (a, ActionIdField), Lt, Val (VInt 4)) ]
+
+(* every atom; every operator over an atom; every binary operator over two small atoms;
+   two levels of unary operators over a small atom; a unary operator over a binary one;
+   a quantifier over a temporal formula *)
+let formulas : policy_formula list =
+  atoms
+  @ concat_map wrap1 atoms
+  @ concat_map (fun g1 -> concat_map (wrap2 g1) small_atoms) small_atoms
+  @ concat_map wrap1 (concat_map wrap1 small_atoms)
+  @ concat_map wrap1 (concat_map (fun g1 -> concat_map (wrap2 g1) small_atoms) [Atom (ActionTypeIs (a, "RunTests"))])
+  @ [ Quantified { quantifier = Forall; binder = "x"; source = TermSet (Outputs a);
+                   body = Temporal1 (P, Atom (DerivedFromPred (Val (VString "a_model"), x))) } ]
+  @ [ Policy_examples.policy_all_actions_have_rationale_formula
+    ; Policy_examples.policy_tests_before_commit_formula
+    ; Policy_library.policy_goals_target_formal_models_formula
+    ; Policy_library.policy_generated_tests_require_upstream_state_space_analysis_formula
+    ; Policy_library.policy_trace_has_lifecycle.formula
+    ; Policy_library.policy_research_before_edit.formula ]
+
+(* contexts: every position from -1 to one past the end, with nothing bound and with x
+   bound to an artifact id *)
+let contexts (tr : trace) : env list =
+  let rec go i n =
+    if i > n then []
+    else { current_pos = i; bindings = [] }
+         :: { current_pos = i; bindings = [{ name = "x"; value = RVArtifactId "a_model" }] }
+         :: go (i + 1) n
+  [@@measure Ordinal.of_int (n + 1 - i)]
+  in go (-1) (List.length tr.actions)
+
+(* ---- the comparison ---- *)
+
+let formula_disagreements : (string * int * policy_formula) list =
+  concat_map (fun tr ->
+    concat_map (fun e ->
+      concat_map (fun f ->
+        if Policy_old.eval_formula_at tr e f = Policy_eval.eval_formula_at tr e f then []
+        else [(tr.trace_id, e.current_pos, f)])
+        formulas)
+      (contexts tr))
+    traces
+
+let term_disagreements : (string * int * term) list =
+  concat_map (fun tr ->
+    concat_map (fun e ->
+      concat_map (fun t ->
+        if Policy_old.eval_term tr e t = Policy_eval.eval_term tr e t then []
+        else [(tr.trace_id, e.current_pos, t)])
+        terms)
+      (contexts tr))
+    traces
+
+let policy_disagreements : (string * policy_formula) list =
+  concat_map (fun tr ->
+    concat_map (fun f ->
+      if Policy_old.satisfies_formula tr f = Policy_eval.satisfies_formula tr f then []
+      else [(tr.trace_id, f)])
+      formulas)
+    traces
+
+let comparisons : int =
+  List.length (concat_map (fun tr -> contexts tr) traces) * (List.length formulas + List.length terms)
+  + List.length traces * List.length formulas
+
+eval (List.length formulas, List.length terms, comparisons)
+eval (formula_disagreements, term_disagreements, policy_disagreements)

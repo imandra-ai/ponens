@@ -153,9 +153,11 @@ def assign_component_ids(trace):
     from .goals import _top_level_defs, _model_src, _MODEL_TYPES
 
     arts = trace.get("artifacts", []) or []
+    from .lineage import step_time
+    when = step_time(trace)          # an action's place in time (§8.1 `seq`, else its id)
     models = [a for a in arts
               if a.get("artifact_type") in _MODEL_TYPES and _model_src(a)]
-    models.sort(key=lambda a: (a.get("producer_action_id") or 0))
+    models.sort(key=lambda a: when(a.get("producer_action_id")))
 
     known = []            # [{id, fingerprint, text, names:set, model}]
     n_minted = [0]
@@ -170,7 +172,7 @@ def assign_component_ids(trace):
     name_history = {}     # name -> [(step, component_id)] in ascending step order
 
     for m in models:
-        step = m.get("producer_action_id") or 0
+        step = when(m.get("producer_action_id"))
         src = _model_src(m)
         defs = _top_level_defs(src)
         stamp = {}
@@ -227,7 +229,7 @@ def assign_component_ids(trace):
         tsym = p.get("target_symbol")
         if not tsym:
             continue
-        cid = _comp_at(tsym, a.get("producer_action_id") or 0)
+        cid = _comp_at(tsym, when(a.get("producer_action_id")))
         if cid is not None:
             a.setdefault("payload", {})["target_component_id"] = cid
 
@@ -282,8 +284,10 @@ def _symbol_index(trace):
     component_ids stamped by assign_component_ids when present (else component_id is None)."""
     from .goals import _top_level_defs, _model_src, _MODEL_TYPES
     arts = trace.get("artifacts") or []
+    from .lineage import step_time
+    when = step_time(trace)
     models = sorted([a for a in arts if a.get("artifact_type") in _MODEL_TYPES and _model_src(a)],
-                    key=lambda a: (a.get("producer_action_id") or 0))
+                    key=lambda a: when(a.get("producer_action_id")))
     idx = {}  # symbol -> element (latest model wins)
     for m in models:
         stamp = (m.get("payload") or {}).get("component_ids") or {}

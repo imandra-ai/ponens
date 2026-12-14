@@ -515,6 +515,7 @@ type action_common = {
   execution : execution_metadata option;
   reproducibility : action_reproducibility option;
   meta_action_id : string option;   (* enclosing meta-action, §8.4 (1.6) *)
+  seq : int option;                 (* place in time, lower earlier; `id` stays the identity, §8.1 (1.15) *)
 }
 
 type activity_action_type =

@@ -147,9 +147,11 @@ def blame(trace):
             symbols[s]["residuals"].append({"residual_id": r.get("residual_id"), "kind": r.get("kind"),
                                              "severity": r.get("severity"), "statement": r.get("statement")})
 
+    when = lineage.step_time(trace)      # "latest" is in time (§8.1 `seq`, else the action id)
+
     def rank(rec):
         return (0 if rec["freshness"] == "fresh" else 1, 0 if rec["established"] else 1,
-                oracles.strength_rank(rec["strength"]), -(rec["producer_action_id"] or 0))
+                oracles.strength_rank(rec["strength"]), -when(rec["producer_action_id"]))
     for e in symbols.values():
         e["results"].sort(key=rank)
         e["best"] = e["results"][0] if e["results"] else None

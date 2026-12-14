@@ -417,14 +417,44 @@ def _edited_symbols(action, trace):
     return syms
 
 
+def _timeline(trace):
+    """The actions in time order (Trace Spec §8.1): by `seq` when the trace carries it, else by `id`."""
+    return sorted(trace.get('actions', []), key=lineage.time_key(trace))
+
+
+def _before(trace, current):
+    """The actions strictly earlier in time than `current`, in list order."""
+    t = lineage.time_key(trace)
+    here = t(current)
+    return [b for b in trace['actions'] if t(b) < here]
+
+
+def _without_seq(trace):
+    """The trace with every action's `seq` dropped - for checks that do not turn on time order, so they can still
+    report on a trace whose time order is refused (§8.1)."""
+    return {**trace, 'actions': [{k: v for k, v in a.items() if k != 'seq'} if isinstance(a, dict) else a
+                                 for a in (trace.get('actions') or [])]}
+
+
+def _in_time(action_ids, trace):
+    """These action ids in time order (§8.1 `seq`, else `id`); None when the trace has no one time order (the caller
+    keeps its own order, and validation reports why). Without `seq` this is `sorted(action_ids)`."""
+    try:
+        when = lineage.step_time(trace)
+        return sorted(action_ids, key=when)
+    except (lineage.TimeOrderError, TypeError):
+        return None
+
+
 def _from_here(trace, ctx):
-    """The actions at and after the current one, in order - every action when there is no current one (the top of a
-    formula). Positions are by id, as P and H read them."""
-    actions = sorted(trace.get('actions', []), key=lambda a: a['id'])
+    """The actions at and after the current one, in time order - every action when there is no current one (the
+    top of a formula). Positions are by `seq` (else `id`), as P and H read them."""
+    actions = _timeline(trace)
     if not ctx or 'action' not in ctx:
         return actions
-    here = ctx['action']['id']
-    return [a for a in actions if a['id'] >= here]
+    t = lineage.time_key(trace)
+    here = t(ctx['action'])
+    return [a for a in actions if t(a) >= here]
 
 
 # Three values (POLICY_LANGUAGE §5.1): True, False, and None - unknown, when a fact the formula reads was not recorded
@@ -520,7 +550,7 @@ def evaluate_formula(node, trace, ctx=None):
         current = ctx['action']
         return k_any(
             evaluate_formula(node.body, trace, {'action': b})
-            for b in trace['actions'] if b['id'] < current['id']
+            for b in _before(trace, current)
         )
 
     if isinstance(node, Historically):
@@ -529,7 +559,7 @@ def evaluate_formula(node, trace, ctx=None):
         current = ctx['action']
         return k_all(
             evaluate_formula(node.body, trace, {'action': b})
-            for b in trace['actions'] if b['id'] < current['id']
+            for b in _before(trace, current)
         )
 
     if isinstance(node, PTarget):
@@ -541,8 +571,8 @@ def evaluate_formula(node, trace, ctx=None):
             return False
         return k_any(
             evaluate_formula(node.body, trace, {'action': b})
-            for b in trace['actions']
-            if b['id'] < current['id'] and (
+            for b in _before(trace, current)
+            if (
                 get_action_target(b, trace) in current_targets or
                 bool(get_target_lineage(b, trace) & current_targets)
             )
@@ -554,35 +584,38 @@ def evaluate_formula(node, trace, ctx=None):
         current = ctx['action']
         return k_any(
             evaluate_formula(node.body, trace, {'action': b})
-            for b in trace['actions']
-            if b['id'] < current['id'] and in_dependency_chain(b, current, trace)
+            for b in _before(trace, current)
+            if in_dependency_chain(b, current, trace)
         )
 
     if isinstance(node, SinceLast):
         if not ctx:
             return False
         current = ctx['action']
-        before = [b for b in trace['actions'] if b['id'] < current['id']]
-        boundary = 0
+        t = lineage.time_key(trace)
+        before = _before(trace, current)
+        # The place in time of the last action where the right side held. Without `seq` it starts at 0, as it
+        # always did (ids start at 1); with `seq` there is no floor, so it starts at none.
+        boundary = None if any(lineage._has_seq(a) for a in trace['actions']) else 0
         for b in before:
             if evaluate_formula(node.right, trace, {'action': b}):
-                boundary = max(boundary, b['id'])
+                boundary = t(b) if boundary is None else max(boundary, t(b))
         return any(
             evaluate_formula(node.left, trace, {'action': b})
-            for b in before if b['id'] > boundary
+            for b in before if boundary is None or t(b) > boundary
         )
 
     if isinstance(node, Next):
         # X φ: φ holds at the immediately following action (strong next: false at the end)
         if not ctx:
             return False
-        seq = sorted(trace.get('actions', []), key=lambda a: a['id'])
-        nxt = next((a for a in seq if a['id'] > ctx['action']['id']), None)
+        t = lineage.time_key(trace)
+        nxt = next((a for a in _timeline(trace) if t(a) > t(ctx['action'])), None)
         return False if nxt is None else evaluate_formula(node.body, trace, {**ctx, 'action': nxt})
 
     if isinstance(node, Until):
         # φ U ψ: ψ holds at some position k ≥ here, and φ holds at every position from here to k-1
-        seq = sorted(trace.get('actions', []), key=lambda a: a['id'])
+        seq = _timeline(trace)
         start = 0 if not ctx else next((i for i, a in enumerate(seq) if a['id'] == ctx['action']['id']), None)
         if start is None:
             return False
@@ -599,7 +632,7 @@ def evaluate_formula(node, trace, ctx=None):
 
     if isinstance(node, Since):
         # φ S ψ: ψ held at some position k ≤ here, and φ held at every position from k+1 to here
-        seq = sorted(trace.get('actions', []), key=lambda a: a['id'])
+        seq = _timeline(trace)
         end = (len(seq) - 1) if not ctx else next((i for i, a in enumerate(seq) if a['id'] == ctx['action']['id']), None)
         if end is None or end < 0:
             return False
@@ -939,7 +972,8 @@ def _action_output_artifacts(a, trace):
 
 def evaluate_structural(policy_name, trace):
     if policy_name == 'data_flow_integrity':
-        actions = sorted(trace.get('actions', []), key=lambda a: a['id'])
+        actions = _timeline(trace)
+        when = lineage.step_time(trace)
         output_map = {}
         for a in actions:
             outs = a.get('_original_outputs', a.get('outputs', []))
@@ -954,7 +988,7 @@ def evaluate_structural(policy_name, trace):
             for inp in inputs:
                 if inp not in output_map:
                     return False
-                if output_map[inp] >= a['id']:
+                if when(output_map[inp]) >= when(a['id']):   # produced at or after its use, in time
                     return False
         return True
 
@@ -1051,7 +1085,7 @@ def _temporal_witnesses3(ast, trace):
     if not isinstance(ast, Globally):
         return ev, vi, un
     body = ast.body
-    for a in sorted(trace.get('actions', []), key=lambda x: x['id']):
+    for a in _timeline(trace):
         ctx = {'action': a}
         try:
             v = evaluate_formula(body, trace, ctx)
@@ -1083,7 +1117,7 @@ def _structural_witnesses(name, trace):
     arts = trace.get('artifacts', [])
 
     if name == 'data_flow_integrity':
-        actions = sorted(trace.get('actions', []), key=lambda a: a['id'])
+        actions = _timeline(trace)
         output_map = {}
         for a in actions:
             for o in a.get('_original_outputs', a.get('outputs', [])):
@@ -1156,6 +1190,10 @@ def evaluate_policy_full(policy, trace):
     name = policy.get('name', '')
     if not formula_str:
         return 'unknown', 'No formula defined', [], [], [], []
+    timing = lineage.timing_errors(trace)
+    if timing:
+        # Refused, not guessed: without one time order there is no "before" or "after" to judge (§8.1 `seq`).
+        return 'unknown', 'Not evaluated: the actions cannot be put in time order - ' + '; '.join(timing), [], [], [], []
     if name in STRUCTURAL_POLICIES:
         result = evaluate_structural(name, trace)
         w = _structural_witnesses(name, trace)
@@ -1419,6 +1457,10 @@ def validate_trace(trace):
             errors.append(f"action {aid}: missing 'type'")
         if not a.get('rationale'):
             warnings.append(f"action {aid}: no rationale")
+    # §8.1 `seq`: every action carries one or none does, and no two share one - else there is no time order.
+    timing = lineage.timing_errors(trace)
+    errors.extend(timing)
+    rest = _without_seq(trace) if timing else trace   # the checks below do not turn on time order
 
     art_ids = {a.get('artifact_id') for a in artifacts if isinstance(a, dict) and a.get('artifact_id')}
     for i, art in enumerate(artifacts):
@@ -1441,7 +1483,7 @@ def validate_trace(trace):
     if not (trace.get('outcome') or {}).get('type'):
         warnings.append("outcome has no 'type' (trace may be incomplete)")
 
-    for i, r in enumerate(lineage.residual_surface(trace)):
+    for i, r in enumerate(lineage.residual_surface(rest)):
         if not isinstance(r, dict):
             errors.append(f"residual #{i} is not an object")
             continue
@@ -1492,7 +1534,7 @@ def validate_trace(trace):
                 errors.append(f"action {aid} is in two meta-actions ({claimed[aid]} and {mid})")
             else:
                 claimed[aid] = mid
-        if member_ids and list(member_ids) != sorted(member_ids):
+        if member_ids and _in_time(member_ids, trace) is not None and list(member_ids) != _in_time(member_ids, trace):
             warnings.append(f"meta_action {mid}: action_ids are not in timeline order")
     for m in metas:
         if isinstance(m, dict) and m.get('parent_id') and m['parent_id'] not in meta_ids:
@@ -1585,6 +1627,12 @@ def soundness_errors(trace, strict=False):
     act_ids = {a.get('id') for a in actions if isinstance(a, dict)}
 
     producer = {}
+    timing = lineage.timing_errors(trace)
+    if timing:
+        # Refused (§8.1): there is no "later" to judge. Report it, and check the rest in id order.
+        errs.append("the actions cannot be put in time order: " + "; ".join(timing))
+        trace = _without_seq(trace)
+    when = lineage.step_time(trace)
     for a in artifacts:
         if not isinstance(a, dict):
             continue
@@ -1609,7 +1657,7 @@ def soundness_errors(trace, strict=False):
             if pid is None:
                 if inp not in ref_ids:
                     errs.append(f"action {aid}: input '{inp}' is consumed but never produced")
-            elif isinstance(aid, int) and isinstance(pid, int) and pid >= aid:
+            elif isinstance(aid, int) and isinstance(pid, int) and when(pid) >= when(aid):
                 errs.append(f"action {aid}: input '{inp}' is produced later by action {pid} (data-flow cycle)")
         for out in a.get('outputs', []) or []:
             if out not in known_art:
@@ -2495,7 +2543,7 @@ def cmd_meta_merge(args):
         into.setdefault("action_ids", []).extend(m.get("action_ids", []))
         into.setdefault("produced_artifact_ids", []).extend(m.get("produced_artifact_ids", []))
         into.setdefault("residual_ids", []).extend(m.get("residual_ids", []))
-    into["action_ids"] = sorted(set(into["action_ids"]))
+    into["action_ids"] = _in_time(set(into["action_ids"]), trace) or sorted(set(into["action_ids"]))
     for key in ("produced_artifact_ids", "residual_ids"):
         if into.get(key):
             into[key] = list(dict.fromkeys(into[key]))
@@ -2741,7 +2789,8 @@ def cmd_check(args):
     meta = {}
     as_json = getattr(args, 'json', False)
     emit = (lambda *a, **k: None) if as_json else print  # suppress human output in machine mode
-    last_action_id = max((a['id'] for a in trace.get('actions', [])), default=None)
+    _timeline_now = _timeline(trace)      # validated above, so the actions have one time order
+    last_action_id = _timeline_now[-1]['id'] if _timeline_now else None   # the latest in time, by its id
 
     # Output artifact ids produced by a set of action ids — so evidence highlights DAG nodes too.
     _arts_by_action = {}

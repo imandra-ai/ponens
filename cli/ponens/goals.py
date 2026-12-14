@@ -349,7 +349,8 @@ def _resolve_typed(item, trace, gate_defeater=True, gate_fresh=False):
     matches = matches + [a for a in linked_matches if a not in matches]
     if not matches:
         return {**keep, **({"candidates": candidates} if candidates else {})}
-    a = max(matches, key=lambda x: x.get("producer_action_id") or 0)  # the latest such artifact
+    when = lineage.step_time(trace)
+    a = max(matches, key=lambda x: when(x.get("producer_action_id")))  # the latest such artifact, in time
     aid = a.get("artifact_id")
     # Counter-evidence (§13 Defeater / §18.2): an OPEN defeater contesting the evidence (or the provenance
     # it derives from) blocks the criterion — a contested result is never done, exactly like the legacy
@@ -497,7 +498,8 @@ def _resolve_criterion(item, trace, gate_defeater=True, gate_fresh=False):
         if not vrs:
             return {"status": "doing", "from_trace": True, "evidence": None}
         # latest result by producer action, so a refuted-then-fixed property reads proved
-        vr = max(vrs, key=lambda a: a.get("producer_action_id") or 0)
+        when = lineage.step_time(trace)
+        vr = max(vrs, key=lambda a: when(a.get("producer_action_id")))
         s = _lc(_payload(vr).get("status"))
         st = "done" if s in ("proved", "sat") else "blocked" if s == "refuted" else "doing"
         vid = vr.get("artifact_id")
@@ -862,7 +864,7 @@ def _names_symbol(change, sym):
     return _lc(sym) in _lc(change.get("summary") or change.get("name"))
 
 
-def _freshness_verdict(vr, sym, proved_at, arts):
+def _freshness_verdict(vr, sym, proved_at, arts, when=lambda aid, default=0: default if aid is None else aid):
     """Return "fresh" | "stale" | "detached" for a result `vr` of symbol `sym`, or None when it can't
     be decided from the trace (the caller then applies the legacy heuristic). Never returns a false
     verdict: we reason only from models that carry INLINE source, and PER SYMBOL. The producer emits ONE
@@ -870,7 +872,7 @@ def _freshness_verdict(vr, sym, proved_at, arts):
     the latest inline model that actually DEFINES `sym`, and a focused later model for a DIFFERENT symbol
     is never mistaken for a deletion. Detached requires a LATER revision of the SAME model line (shared
     source) to have dropped `sym`."""
-    step = lambda a: a.get("producer_action_id") or 0  # noqa: E731
+    step = lambda a: when(a.get("producer_action_id"))  # noqa: E731 - its place in time (§8.1 `seq`, else id)
     # Only models with inline source are usable — the `symbols` list alone is unreliable (a focused
     # re-model lists a subset). Without inline source we can't recompute a closure -> defer to heuristic.
     src_models = [a for a in arts if a.get("artifact_type") in _MODEL_TYPES and _model_src(a)]
@@ -891,7 +893,7 @@ def _freshness_verdict(vr, sym, proved_at, arts):
     if not _is_closure_checksum(stored_ck):
         # No producer fingerprint we can compare: reconstruct the checksum against the DEFINING model current AT proof
         # time (fall back to the earliest defining model if the proof predates them all).
-        prior = [m for m in defining if step(m) <= proved_at] or defining
+        prior = [m for m in defining if step(m) <= when(proved_at)] or defining
         stored_ck = _closure_checksum(_model_src(max(prior, key=step)), sym)
     cur_ck = _closure_checksum(_model_src(cur_model), sym)
     if cur_ck is not None and stored_ck is not None:
@@ -899,13 +901,14 @@ def _freshness_verdict(vr, sym, proved_at, arts):
     return None
 
 
-def _freshness_verdict_renamed(vr, old_sym, new_sym, proved_at, arts):
+def _freshness_verdict_renamed(vr, old_sym, new_sym, proved_at, arts,
+                               when=lambda aid, default=0: default if aid is None else aid):
     """Freshness of a result recorded against `old_sym` whose component is now named `new_sym` (2d,
     component-identity rename path). The stored (proof-time) signal is `old_sym`'s closure checksum in
     the model current AT proof time (the model that still defined `old_sym`); the current signal is
     `new_sym`'s closure checksum in the latest model that defines `new_sym`. A mismatch is "stale"; equal
     (a pure rename, identical body) is "fresh"; None when it can't be recomputed (caller falls back)."""
-    step = lambda a: a.get("producer_action_id") or 0  # noqa: E731
+    step = lambda a: when(a.get("producer_action_id"))  # noqa: E731 - its place in time (§8.1 `seq`, else id)
     src_models = [a for a in arts if a.get("artifact_type") in _MODEL_TYPES and _model_src(a)]
     old_defs = [m for m in src_models if old_sym in _top_level_defs(_model_src(m))]
     new_defs = [m for m in src_models if new_sym in _top_level_defs(_model_src(m))]
@@ -913,7 +916,7 @@ def _freshness_verdict_renamed(vr, old_sym, new_sym, proved_at, arts):
         return None
     stored_ck = (_payload(vr).get("fingerprint") or {}).get("task_checksum")
     if not _is_closure_checksum(stored_ck):
-        prior = [m for m in old_defs if step(m) <= proved_at] or old_defs
+        prior = [m for m in old_defs if step(m) <= when(proved_at)] or old_defs
         stored_ck = _closure_checksum(_model_src(max(prior, key=step)), old_sym)
     cur_model = max(new_defs, key=step)
     cur_ck = _closure_checksum(_model_src(cur_model), new_sym)
@@ -929,9 +932,11 @@ def stale_evidence(trace):
     Preferred signal: a dependency-CLOSURE checksum over the model's IML source (or an explicit
     producer `fingerprint`) — sound against a change to a *dependency*, not just the target's own text.
     Fallback (no inline source / no fingerprint): the legacy heuristic (a Diff/IMLModel naming the
-    symbol at a later step). Keying on the LATEST result per symbol means a re-proof heals the guard."""
+    symbol at a later step). Keying on the LATEST result per symbol means a re-proof heals the guard.
+    "Later" and "latest" are in time (§8.1 `seq`, else the action id); a step is still NAMED by its id."""
     arts = trace.get("artifacts", [])
     by_id = {a.get("artifact_id"): a for a in arts}
+    when = lineage.step_time(trace)
 
     def _vg_for(vr):
         vg = by_id.get(_payload(vr).get("goal_artifact_id"))
@@ -978,7 +983,7 @@ def stale_evidence(trace):
     cur_name_of_comp = {}
     _stamped_models = sorted(
         (a for a in arts if a.get("artifact_type") in _MODEL_TYPES and _payload(a).get("component_ids")),
-        key=lambda a: a.get("producer_action_id") or 0)
+        key=lambda a: when(a.get("producer_action_id")))
     for m in _stamped_models:
         for name, cid in (_payload(m).get("component_ids") or {}).items():
             cur_name_of_comp[cid] = name
@@ -1001,7 +1006,7 @@ def stale_evidence(trace):
         step = a.get("producer_action_id") or 0
         comp_id = _component_id_for(a, sym)
         key = (kind, comp_id) if comp_id is not None else (kind, sym)
-        if key not in latest or step > latest[key][0]:
+        if key not in latest or when(step) > when(latest[key][0]):
             latest[key] = (step, a, label, standing, sym, comp_id)
 
     out = []
@@ -1015,9 +1020,9 @@ def stale_evidence(trace):
         # closure, so a renamed+changed component goes stale; a pure rename stays fresh.
         fresh_sym = cur_name_of_comp.get(comp_id, sym) if comp_id is not None else sym
         if fresh_sym != sym:
-            verdict = _freshness_verdict_renamed(art, sym, fresh_sym, at, arts)
+            verdict = _freshness_verdict_renamed(art, sym, fresh_sym, at, arts, when)
         else:
-            verdict = _freshness_verdict(art, sym, at, arts)
+            verdict = _freshness_verdict(art, sym, at, arts, when)
         if verdict == "fresh":
             continue
         if verdict == "detached":
@@ -1047,10 +1052,10 @@ def stale_evidence(trace):
         # verdict is None -> legacy heuristic: a Diff/IMLModel naming the symbol at a later step.
         changes = [c for c in arts if c.get("artifact_type") in ("Diff", "IMLModel")
                    and _names_symbol(c, sym)
-                   and (c.get("producer_action_id") or 0) > at]
+                   and when(c.get("producer_action_id")) > when(at)]
         if not changes:
             continue
-        changed_at = max(c.get("producer_action_id") or 0 for c in changes)
+        changed_at = max(changes, key=lambda c: when(c.get("producer_action_id"))).get("producer_action_id") or 0
         out.append({
             "residual_id": f"stale-{vid}",
             "kind": "stale_evidence",
@@ -1074,6 +1079,7 @@ def reference_freshness(trace):
     re-run against the new version heals the guard. Derived residuals, tagged `derived: True`."""
     refs = {r.get("reference_artifact_id"): r
             for r in (trace.get("reference_artifacts") or []) if isinstance(r, dict)}
+    when = lineage.step_time(trace)
     latest = {}
     for a in trace.get("artifacts", []) or []:
         p = _payload(a)
@@ -1082,7 +1088,7 @@ def reference_freshness(trace):
             continue
         key = (rid, p.get("target_symbol"), p.get("entry_symbol"))
         step = a.get("producer_action_id") or 0
-        if key not in latest or step > latest[key][0]:
+        if key not in latest or when(step) > when(latest[key][0]):
             latest[key] = (step, a)
     out = []
     for (rid, target, entry_sym), (at, a) in latest.items():
@@ -1135,6 +1141,7 @@ def generic_evidence_freshness(trace, now=None):
     from . import oracles as _oracles
     arts = trace.get("artifacts", []) or []
     latest = {}  # subject_ref (or artifact id) -> (step, art)
+    when = lineage.step_time(trace)
     for a in arts:
         if a.get("artifact_type") in _REASONER_RESULT_TYPES or lineage.is_residual(a):
             continue
@@ -1143,7 +1150,7 @@ def generic_evidence_freshness(trace, now=None):
             continue
         key = fp.get("subject_ref") or a.get("artifact_id")
         step = a.get("producer_action_id") or 0
-        if key not in latest or step > latest[key][0]:
+        if key not in latest or when(step) > when(latest[key][0]):
             latest[key] = (step, a)
     verdicts, residuals = {}, []
     for _key, (at, a) in latest.items():

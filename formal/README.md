@@ -52,7 +52,10 @@ keeps the load-bearing invariants.)
 A layered, executable IML model of the trace and policy vocabulary itself — types, accessors, binding,
 runtime, evaluation, a policy library, and worked examples (read `01_trace_policy_types` →
 `09_trace_policy_examples`; each `[@@@import]`s the earlier layers). This is the concrete vocabulary the
-Trace and Policy specs project to a wire format. Every file checks in seconds.
+Trace and Policy specs project to a wire format. Policies are evaluated over the actions in **time order**
+(`03` `timeline`: by `seq`, else by `id`, Trace Spec §8.1), with the fallback proved - without `seq`, a trace
+listed in id order is its own timeline - and `wf_trace` requiring `seq` on every action, distinct, or on none
+(`08` checks a worked example both ways). Every file checks in seconds.
 
 The evaluator is three files. `06a_policy_ops` holds the temporal and quantifier operators as small list
 functions (the same `g_all` / `f_some` as `machine/policy.iml`) and the positions each operator reads;

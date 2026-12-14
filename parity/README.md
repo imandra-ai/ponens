@@ -59,6 +59,13 @@ python3 parity/check_parity.py
 | `status` | completed/failed/proved/refuted/sat | `action.status` | `result_summary` (completed/failed) or `vg_result.status` (proved/refuted/sat) |
 | `rationale` | bool: rationale present | truthy `action.rationale` | non-empty `rationale` string |
 | `flags` | lowercase predicate words | `action.flags[]` membership | surfaced in `detail` for the CLI's keyword fallback |
+| `id` | the action's identity (default: 1-based list position) | not passed | `action.id` |
+| `seq` | the action's place in time (Trace Spec §8.1) | `action.seq`; `ltl.mjs` orders by it | `action.seq`; `trace.py` orders by it |
+
+The `seq / …` cases give actions an `id` order and a different `seq` order, each paired with the same trace
+without `seq` (ordered by `id`), so the two verdicts differ and both engines must follow `seq`. A trace with `seq`
+on some actions only, or a repeated `seq`, has no time order: the CLI refuses it (`unknown`) and the browser
+abstains.
 
 Any operator dialect works — `∧ ∨ ¬ → ≠ ∅`, `/\` `\/`, and `&&` `||` all parse in
 both engines. Past/scoped/`X` operators must appear under `G` — their bare

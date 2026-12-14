@@ -102,6 +102,15 @@ RULES = [
         "cite": "§2.2 Interchange model",
     },
     {
+        "id": "time-order",
+        "match": r"'seq'|cannot be put in time order",
+        "rule": "An action's `seq` is its place in time; its `id` stays its identity. Either every action "
+                "carries a `seq` or none does (then `id` is the order), and no two share one: a tie or a "
+                "gap would leave \"before\" and \"after\" undefined, so such a trace is refused, never "
+                "ordered by a guess.",
+        "cite": "§8.1 Canonical action model",
+    },
+    {
         "id": "duplicate-id",
         "match": r"^duplicate ",
         "rule": "Ids are unique within a trace. Lineage, membership and every reference are by id, so "

@@ -16,7 +16,8 @@ const casesPath = process.argv[2] || resolve(here, "cases.json");
 const { cases } = JSON.parse(readFileSync(casesPath, "utf8"));
 
 // Canonical action -> flat shape consumed by ltl.mjs. The browser evaluator is
-// position-indexed, so the array order is the trace order.
+// position-indexed: the array order is the trace order unless the actions carry
+// `seq`, which ltl.mjs then orders them by.
 function toJs(a) {
   const o = { type: a.type };
   if (a.category != null) o.category = a.category;
@@ -24,6 +25,7 @@ function toJs(a) {
   if (a.status != null) o.status = a.status;
   if (a.flags != null) o.flags = a.flags;
   if (a.rationale !== undefined) o.rationale = a.rationale;
+  if (a.seq != null) o.seq = a.seq;   // the place in time; ltl.mjs orders by it (Trace Spec §8.1)
   return o;
 }
 

@@ -12,6 +12,78 @@ and the policy engine can use it without an import cycle.
 """
 
 
+# ---- time order (Trace Spec §8.1 `seq`) ---------------------------------------------------------------
+# An action's `id` is its identity: artifacts point at it (`producer_action_id`, `introduced_by_action_id`)
+# and it never changes. Its place in TIME is `seq` when the trace carries one, and `id` when it does not -
+# so a trace written before `seq` existed is ordered exactly as it always was. Every "before", "after",
+# "latest" and "later" in ponens reads the order from here; every lookup stays on `id`.
+
+class TimeOrderError(ValueError):
+    """The actions cannot be put in time order: `seq` on some actions only, two actions with one `seq`,
+    or a `seq` that is not an integer. `validate_trace` reports the same thing as an error."""
+
+
+def _has_seq(a):
+    return isinstance(a, dict) and a.get("seq") is not None
+
+
+def timing_errors(trace):
+    """Why the trace's actions cannot be put in time order (Trace Spec §8.1) - empty when they can.
+
+    A trace either gives every action a `seq` or gives none (then `id` is the order); the `seq` values
+    are distinct integers. Anything else is refused, never guessed at: a tie or a gap in the clock is
+    exactly the ambiguity `seq` exists to remove."""
+    acts = [a for a in (trace.get("actions") or []) if isinstance(a, dict)]
+    timed = [a for a in acts if _has_seq(a)]
+    if not timed:
+        return []
+    errs = []
+    for a in timed:
+        if not isinstance(a["seq"], int) or isinstance(a["seq"], bool):
+            errs.append(f"action {a.get('id')}: 'seq' must be an integer, not {a['seq']!r}")
+    untimed = [a.get("id") for a in acts if not _has_seq(a)]
+    if untimed:
+        errs.append(f"actions {', '.join(str(i) for i in untimed)} carry no 'seq' while the trace's other "
+                    f"actions do: give every action a 'seq', or none")
+    by_seq = {}
+    for a in timed:
+        if isinstance(a["seq"], int) and not isinstance(a["seq"], bool):
+            by_seq.setdefault(a["seq"], []).append(a.get("id"))
+    for s, ids in by_seq.items():
+        if len(ids) > 1:
+            errs.append(f"duplicate 'seq' {s} on actions {', '.join(str(i) for i in ids)}")
+    return errs
+
+
+def time_key(trace):
+    """A sort key putting the trace's actions in time order: `seq` when they carry it, else `id`.
+    Raises TimeOrderError when they cannot be ordered (see `timing_errors`)."""
+    errs = timing_errors(trace)
+    if errs:
+        raise TimeOrderError("the actions cannot be put in time order: " + "; ".join(errs))
+    if any(_has_seq(a) for a in (trace.get("actions") or [])):
+        return lambda a: a["seq"]
+    return lambda a: a["id"]
+
+
+def step_time(trace):
+    """A function from an action id to its place in time, for comparing the actions artifacts name
+    (`producer_action_id`, `introduced_by_action_id`). `when(None)` is `default` (0 unless given), as the
+    `or 0` it replaces; an id naming no action keeps its own value (a dangling id is a validation error).
+    With no `seq` in the trace every id maps to itself, so the order is exactly the old `id` order."""
+    time_key(trace)                  # refuses a trace with no one time order
+    times = {a.get("id"): a["seq"] for a in (trace.get("actions") or []) if _has_seq(a)}
+
+    def when(aid, default=0):
+        if aid is None:
+            return default
+        try:
+            return times.get(aid, aid)
+        except TypeError:          # an unhashable id - malformed; compare it as it stands
+            return aid
+    return when
+
+
 def _artifacts_by_id(trace):
     return {a.get("artifact_id"): a for a in trace.get("artifacts", []) if isinstance(a, dict)}
 
@@ -126,10 +198,11 @@ def _component_by_name(trace):
     """The trace's LATEST-wins `name -> component_id` map, recovered from stamped `component_ids` on
     model artifacts (`assign_component_ids`). Empty dict when the trace was never stamped — the signal
     that turns the whole component-identity path off (pre-2d behavior). Latest wins: model artifacts are
-    read in ascending `producer_action_id` so a later revision's mapping overrides an earlier one."""
+    read in the time order of their `producer_action_id` so a later revision's mapping overrides an earlier one."""
     models = [a for a in trace.get("artifacts", []) or []
               if isinstance(a, dict) and (_payload(a).get("component_ids"))]
-    models.sort(key=lambda a: a.get("producer_action_id") or 0)
+    when = step_time(trace)
+    models.sort(key=lambda a: when(a.get("producer_action_id")))
     out = {}
     for m in models:
         for name, cid in (_payload(m).get("component_ids") or {}).items():
@@ -282,16 +355,17 @@ def is_resolution(a):
     return isinstance(a, dict) and a.get("artifact_type") == RESOLUTION_TYPE
 
 
-def _resolution_order(a):
-    """Trace order: by the action that made the decision when it is known, else last. Ties keep list
-    order, which is append order, so two resolutions in one action resolve predictably."""
+def _resolution_order(a, when):
+    """Trace order: by the time of the action that made the decision when it is known, else last. Ties keep
+    list order, which is append order, so two resolutions in one action resolve predictably."""
     aid = a.get("producer_action_id")
-    return aid if isinstance(aid, int) else float("inf")
+    return when(aid) if isinstance(aid, int) else float("inf")
 
 
 def resolutions_of(trace):
     """Every resolution in the trace, oldest first, grouped by the residual it closes."""
     rows = []
+    when = step_time(trace)
     for i, a in enumerate(trace.get("artifacts") or []):
         if not is_resolution(a):
             continue
@@ -299,7 +373,7 @@ def resolutions_of(trace):
         rid = p.get("residual_id")
         if not rid:
             continue
-        rows.append((_resolution_order(a), i, rid, {
+        rows.append((_resolution_order(a, when), i, rid, {
             "resolution_id": a.get("artifact_id"),
             "status": p.get("status"),
             "justification": p.get("justification"),
@@ -430,6 +504,7 @@ def is_amendment(a):
 def amendments_of(trace, goal_id=None):
     """Every amendment in the trace, oldest first, optionally for one goal."""
     rows = []
+    when = step_time(trace)
     for i, a in enumerate(trace.get("artifacts") or []):
         if not is_amendment(a):
             continue
@@ -437,7 +512,7 @@ def amendments_of(trace, goal_id=None):
         if goal_id is not None and p.get("goal_id") != goal_id:
             continue
         aid = a.get("producer_action_id")
-        rows.append((aid if isinstance(aid, int) else float("inf"), i,
+        rows.append((when(aid) if isinstance(aid, int) else float("inf"), i,
                      dict(p, amendment_id=a.get("artifact_id"), action_id=aid)))
     return [r for _, _, r in sorted(rows, key=lambda t: (t[0], t[1]))]
 
@@ -500,10 +575,12 @@ def _passing_result_after(trace, target, after_action):
     want = str(target or "").strip().lower()
     if not want:
         return None
+    when = step_time(trace)
     for a in trace.get("artifacts", []) or []:
         p = a.get("payload") or {}
         produced = a.get("producer_action_id")
-        if not isinstance(produced, int) or produced <= (after_action or 0):
+        # Later IN TIME than the action that raised the gap; with no such action, any result (ids start at 1).
+        if not isinstance(produced, int) or (when(produced) <= when(after_action) if after_action else produced <= 0):
             continue
         hay = " ".join(str(p.get(k) or "") for k in ("target", "target_symbol", "file", "summary", "statement"))
         if want not in hay.lower():
@@ -529,17 +606,19 @@ _RESULT_TYPES = ("StateSpaceAnalysisResult", "VerificationResult", "ConformanceR
 
 
 def _result_index(trace):
-    """(target_symbol, producing action) for every result, and each artifact by id."""
+    """(target_symbol, when its producing action happened, artifact id) for every result, and each artifact by
+    id. "When" is the action's place in time (§8.1 `seq`, else its id) - compared, never shown."""
     by_id, results = {}, []
+    when = step_time(trace)
     for a in trace.get("artifacts", []) or []:
         by_id[a.get("artifact_id")] = a
         if a.get("artifact_type") in _RESULT_TYPES:
             results.append(((a.get("payload") or {}).get("target_symbol"),
-                            a.get("producer_action_id") or 0, a.get("artifact_id")))
+                            when(a.get("producer_action_id")), a.get("artifact_id")))
     return by_id, results
 
 
-def _subject_of(r, by_id):
+def _subject_of(r, by_id, when):
     """The (symbol, action, artifact) the result this gap is about was produced for.
 
     A stored staleness gap names it in `related_artifact_ids`; a DERIVED detached-evidence gap names it
@@ -555,7 +634,7 @@ def _subject_of(r, by_id):
         a = by_id.get(rid)
         if not a:
             continue
-        return (a.get("payload") or {}).get("target_symbol"), (a.get("producer_action_id") or 0), rid
+        return (a.get("payload") or {}).get("target_symbol"), when(a.get("producer_action_id")), rid
     return None, 0, None
 
 
@@ -568,10 +647,11 @@ def stamp_subjects(residuals, trace):
     cause with four consequences, without pretending they are the same finding.
     """
     by_id, _ = _result_index(trace)
+    when = step_time(trace)
     for r in residuals:
         if r.get("subject"):
             continue
-        sym, _at, _rid = _subject_of(r, by_id)
+        sym, _at, _rid = _subject_of(r, by_id, when)
         if sym:
             r["subject"] = sym
     return residuals
@@ -610,6 +690,7 @@ def classify_undecided(residuals, trace):
     saying so.
     """
     arts = {a.get("artifact_id"): a for a in (trace.get("artifacts") or [])}
+    when = step_time(trace)
     # Every goal that was later PROVED, by the text of the goal, with when it happened.
     proved = {}
     for a in trace.get("artifacts") or []:
@@ -621,7 +702,7 @@ def classify_undecided(residuals, trace):
         text = _goal_text(arts.get(p.get("goal_artifact_id")))
         if not text:
             continue
-        at = a.get("producer_action_id") or 0
+        at = when(a.get("producer_action_id"))
         if text not in proved or at > proved[text][0]:
             proved[text] = (at, a.get("artifact_id"))
 
@@ -636,7 +717,7 @@ def classify_undecided(residuals, trace):
             if not res:
                 continue
             text = _goal_text(arts.get((res.get("payload") or {}).get("goal_artifact_id")))
-            at = res.get("producer_action_id") or 0
+            at = when(res.get("producer_action_id"))
             hit = proved.get(text) if text else None
             if hit and hit[0] > at:
                 r["overtaken"] = {
@@ -659,6 +740,7 @@ def classify_staleness(residuals, trace):
     A derivation, so it needs nothing stamped by the producer and applies to records already written.
     """
     by_id, results = _result_index(trace)
+    when = step_time(trace)
     for r in residuals:
         if str(r.get("status") or "open") != "open" or r.get("overtaken"):
             continue
@@ -667,7 +749,7 @@ def classify_staleness(residuals, trace):
         stale = bool(r.get("related_artifact_ids")) and "changed since this result" in st
         if not (stale or detached):
             continue
-        subj, at, rid = _subject_of(r, by_id)
+        subj, at, rid = _subject_of(r, by_id, when)
         if not subj:
             continue
         newer = [aid for sym, act, aid in results if sym == subj and act > at]

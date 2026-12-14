@@ -167,7 +167,10 @@ Used in structural policies that reason over collections:
 ### 2.8 Interpretation over traces
 
 A trace `τ = a₀, a₁, …, aₙ` is a finite sequence of actions over an artifact
-graph. A formula `φ` is evaluated at position `i`:
+graph, **in time order**: by each action's `seq` when the trace carries one, else by
+its `id` (Trace Spec §8.1). An action's `id` is its identity, not necessarily its
+place in time; a trace with `seq` on some actions only, or a repeated `seq`, has no
+time order and is not evaluated. A formula `φ` is evaluated at position `i`:
 
 - `(τ, i) ⊨ G φ`  iff for all `j ≥ i`, `(τ, j) ⊨ φ`
 - `(τ, i) ⊨ F φ`  iff there exists `j ≥ i` such that `(τ, j) ⊨ φ`

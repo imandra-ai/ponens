@@ -45,7 +45,9 @@ def to_py_action(a, idx):
     """Canonical action -> CLI runtime action dict.
 
     Ids are 1-based and ascending so list order == chronological order, matching
-    real traces (next_action_id starts at 1). Status maps onto the fields the
+    real traces (next_action_id starts at 1) - unless the case gives an action its
+    own `id` and a `seq` (its place in time, Trace Spec §8.1), which both engines
+    then order by. Status maps onto the fields the
     CLI evaluator actually reads: completed/failed -> result_summary substring,
     proved/refuted/sat -> vg_result.status. A canonical `target` becomes
     request.path (get_action_target's fallback). Lowercase `flags` have no first-
@@ -54,7 +56,7 @@ def to_py_action(a, idx):
     in `detail` to mirror the browser engine's flag-membership check.
     """
     out = {
-        "id": idx + 1,
+        "id": a.get("id", idx + 1),
         "type": a["type"],
         "category": a.get("category", "activity"),
         "evidence": [],
@@ -76,6 +78,8 @@ def to_py_action(a, idx):
     # space form here — identical to what the browser's searchText() composes.
     out["detail"] = " ".join(f.replace("_", " ") for f in (a.get("flags") or []))
     out["rationale"] = "ok" if a.get("rationale") else ""
+    if a.get("seq") is not None:
+        out["seq"] = a["seq"]   # the place in time (Trace Spec §8.1); `id` stays the identity
     return out
 
 

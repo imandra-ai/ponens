@@ -167,6 +167,25 @@
       "status": "open"
     }
   ],
+  "seq-order": [
+    {
+      "residual_id": "r1",
+      "status": "addressed",
+      "declared_status": "open",
+      "resolutions": [
+        {
+          "resolution_id": "rr-early",
+          "status": "waived",
+          "contested_by": []
+        },
+        {
+          "resolution_id": "rr-late",
+          "status": "addressed",
+          "contested_by": []
+        }
+      ]
+    }
+  ],
   "superseded": [
     {
       "residual_id": "r1",

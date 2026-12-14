@@ -92,6 +92,7 @@ let wf_trace (tr : trace) : bool =
   && all_producer_action_ids_exist tr tr.artifacts
   && all_producer_action_ids_match_outputs tr tr.artifacts
   && all_derived_from_exist tr tr.artifacts
+  && timing_ok tr.actions                        (* §8.1: `seq` on every action, distinct, or on none *)
 
 let rec all_actions_have_rationale_actions (xs : action list) : bool =
   match xs with
@@ -113,7 +114,7 @@ let rec tests_before_commit_aux (seen_tests : bool) (xs : action list) : bool =
 [@@measure Ordinal.of_int (List.length xs)]
 
 let tests_before_commit (tr : trace) : bool =
-  tests_before_commit_aux false tr.actions
+  tests_before_commit_aux false (timeline tr.actions)
 
 let goals_reference_valid_artifacts (tr : trace) : bool =
   let rec go xs =
@@ -224,3 +225,35 @@ let prop_contested_never_done (rs : verification_result_status) (fr : freshness)
 let prop_contested_is_blocked (rs : verification_result_status) (fr : freshness)
                               (contested : bool) : bool =
   not contested || (resolve_property_status_contested rs fr contested = AcceptBlocked)
+
+(* ── Time order apart from identity (Trace Spec §8.1) ─────────────────────────────────────────────────
+   Two actions: a commit with id 1 that happened second (seq 2), tests with id 2 that ran first (seq 1). *)
+let seq_example_action (id : int) (s : int option) (t : activity_action_type) : action =
+  ActivityAction
+    ({ id = id; label = ""; rationale = "r"; detail = None; inputs = []; outputs = []; evidence = [];
+       observations = []; execution = None; reproducibility = None; meta_action_id = None; seq = s },
+     t, None)
+
+let seq_example_timed : action list =
+  [ seq_example_action 1 (Some 2) GitCommit; seq_example_action 2 (Some 1) RunTests ]
+
+let seq_example_untimed : action list =
+  [ seq_example_action 1 None GitCommit; seq_example_action 2 None RunTests ]
+
+let seq_example_mixed : action list =
+  [ seq_example_action 1 (Some 2) GitCommit; seq_example_action 2 None RunTests ]
+
+(* By `seq` the tests came before the commit; with `seq` removed the id order stands and they did not. *)
+theorem seq_orders_the_tests_before_the_commit =
+  timing_ok seq_example_timed && tests_before_commit_aux false (timeline seq_example_timed)
+[@@by auto]
+
+theorem without_seq_the_id_order_stands =
+  timing_ok seq_example_untimed && not (tests_before_commit_aux false (timeline seq_example_untimed))
+[@@by auto]
+
+(* `seq` on one action only: no time order. *)
+theorem seq_on_some_actions_only_has_no_time_order =
+  not (timing_ok seq_example_mixed)
+[@@by auto]
+

@@ -32,7 +32,8 @@ let empty_action_common (id : int) (label : string) (rationale : string) : actio
     observations = [];
     execution = None;
     reproducibility = None;
-    meta_action_id = None; }
+    meta_action_id = None;
+    seq = None; }
 
 let ac (id : int) (aid : string) : artifact_common =
   { artifact_id = aid;

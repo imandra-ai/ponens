@@ -297,3 +297,104 @@ let resolve_property_status (rs : verification_result_status) (fr : freshness) :
 let resolve_property_status_contested (rs : verification_result_status) (fr : freshness)
                                       (contested : bool) : acceptance_status =
   if contested then AcceptBlocked else resolve_property_status rs fr
+
+(* ── Time order (Trace Spec §8.1) ─────────────────────────────────────────────────────────────────────
+   An action's `id` is its identity; its place in time is its `seq` when the trace carries one, else its
+   `id`. Every temporal reading of the trace is over its actions in that order (`timeline`). A trace in
+   which some actions carry `seq` and others do not, or two share one, has no time order: `timing_ok` is
+   false and the trace is not well-formed (08 `wf_trace`). Without `seq` the time order is the id order,
+   so for a trace listed in ascending id order `timeline` changes nothing (`timeline_without_seq_is_id_order`). *)
+
+let time_of (a : action) : int =
+  let c = action_common_of a in
+  match c.seq with
+  | Some s -> s
+  | None -> c.id
+
+let rec no_seq (xs : action list) : bool =
+  match xs with
+  | [] -> true
+  | x :: rest -> (action_common_of x).seq = None && no_seq rest
+
+let rec all_seq (xs : action list) : bool =
+  match xs with
+  | [] -> true
+  | x :: rest -> (action_common_of x).seq <> None && all_seq rest
+
+let rec time_taken (t : int) (xs : action list) : bool =
+  match xs with
+  | [] -> false
+  | x :: rest -> time_of x = t || time_taken t rest
+
+let rec times_distinct (xs : action list) : bool =
+  match xs with
+  | [] -> true
+  | x :: rest -> not (time_taken (time_of x) rest) && times_distinct rest
+
+(* Every action carries a `seq`, no two alike, or none does. *)
+let timing_ok (xs : action list) : bool =
+  no_seq xs || (all_seq xs && times_distinct xs)
+
+let rec insert_by_time (a : action) (xs : action list) : action list =
+  match xs with
+  | [] -> [a]
+  | y :: rest -> if time_of a <= time_of y then a :: xs else y :: insert_by_time a rest
+
+(* The actions in time order (a stable insertion sort on `time_of`). *)
+let rec timeline (xs : action list) : action list =
+  match xs with
+  | [] -> []
+  | x :: rest -> insert_by_time x (timeline rest)
+
+(* In time order, every action at or after `lo`. *)
+let rec sorted_from (lo : int) (xs : action list) : bool =
+  match xs with
+  | [] -> true
+  | y :: rest -> lo <= time_of y && sorted_from (time_of y) rest
+[@@adm xs]
+
+let time_sorted (xs : action list) : bool =
+  match xs with
+  | [] -> true
+  | x :: rest -> sorted_from (time_of x) rest
+
+let rec ids_ascending (xs : action list) : bool =
+  match xs with
+  | [] -> true
+  | x :: rest ->
+    begin match rest with
+    | [] -> true
+    | y :: _ -> (action_common_of x).id < (action_common_of y).id && ids_ascending rest
+    end
+
+theorem insert_sorted_from (lo : int) (a : action) (xs : action list) =
+  (sorted_from lo xs && lo <= time_of a) ==> sorted_from lo (insert_by_time a xs)
+[@@by auto] [@@disable time_of] [@@rw]
+
+theorem insert_by_time_sorted (a : action) (xs : action list) =
+  time_sorted xs ==> time_sorted (insert_by_time a xs)
+[@@by auto] [@@disable time_of] [@@rw]
+
+(* The timeline is in time order. *)
+theorem timeline_sorted (xs : action list) =
+  time_sorted (timeline xs)
+[@@by auto] [@@disable time_of, time_sorted, insert_by_time]
+
+theorem time_of_without_seq (a : action) =
+  (action_common_of a).seq = None ==> time_of a = (action_common_of a).id
+[@@by auto] [@@rw]
+
+theorem insert_by_time_length (a : action) (xs : action list) =
+  List.length (insert_by_time a xs) = List.length xs + 1
+[@@by auto] [@@disable time_of] [@@rw]
+
+(* The timeline has every action: its length is the trace's. *)
+theorem timeline_length (xs : action list) =
+  List.length (timeline xs) = List.length xs
+[@@by auto] [@@disable time_of, insert_by_time]
+
+(* The fallback: with no `seq`, a trace listed in ascending id order is already its own timeline - every
+   temporal reading of a trace written before `seq` existed is unchanged. *)
+theorem timeline_without_seq_is_id_order (xs : action list) =
+  (no_seq xs && ids_ascending xs) ==> timeline xs = xs
+[@@by auto] [@@disable action_common_of]

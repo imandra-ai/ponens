@@ -12,6 +12,11 @@ IMANDRAX_API_KEY=$IMANDRA_UNI_KEY ./check.sh        # reads manifest.toml
 
 or directly: `imandrax-cli check formal/machine/trace_machine.iml` (its header states the `RECHECK` line).
 
+`check.sh` checks every file the manifest lists, the reference model's files included, each under a time limit
+(`CHECK_TIMEOUT`, default 300 s, tried once more on a timeout), so a model that stops finishing fails the gate
+rather than hanging it. No CI
+workflow runs it: run it before merging a change under `formal/`.
+
 ## The state machine — the trace IS the state (`machine/trace_machine.iml`)
 
 Ponens as a state-transition machine. The state is `{ actions; artifacts }` — the ordered action log **and**
@@ -50,8 +55,20 @@ runtime, evaluation, a policy library, and worked examples (read `01_trace_polic
 Trace and Policy specs project to a wire format. Policies are evaluated over the actions in **time order**
 (`03` `timeline`: by `seq`, else by `id`, Trace Spec §8.1), with the fallback proved - without `seq`, a trace
 listed in id order is its own timeline - and `wf_trace` requiring `seq` on every action, distinct, or on none
-(`08` checks a worked example both ways). `01`-`05` and `08` admit in seconds; `06` (the evaluator), and so
-`07` and `09` which import it, do not finish within 300 s - at 18da5ce as well, so it predates `seq`.
+(`08` checks a worked example both ways). Every file checks in seconds.
+
+The evaluator is three files. `06a_policy_ops` holds the temporal and quantifier operators as small list
+functions (the same `g_all` / `f_some` as `machine/policy.iml`) and the positions each operator reads;
+`06b_policy_steps` gives one node's value from its sub-terms' values; `06_trace_policy_eval` is one function
+recursive on the policy's syntax alone, answering a piece of syntax at a list of contexts at once. The earlier
+evaluator, four mutually recursive functions with loops inside, never finished its termination proof (over
+35 minutes); it is kept, admitted without that proof, in `reference/06_trace_policy_eval_old.iml`, and
+`reference/compare.sh` checks that the two agree on 09's traces and policies and on a bounded family of
+formulas (outside the gate).
+
+The policy compiler (`cli/ponens/policy_compiler.py`) emits IML that opens `Policy_combinators`, from a
+`policy_combinators.iml` that is in no repository: the only copy is in `~/Src/bpmn-iml/` on one machine, which
+is not under git.
 
 ## Notes for authoring more models (ImandraX build specifics)
 

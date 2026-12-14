@@ -3,10 +3,12 @@
 [@@@import Policy_types, "01_trace_policy_types.iml"]
 [@@@import Policy_library, "07_trace_policy_library.iml"]
 [@@@import Policy_properties, "08_trace_policy_properties.iml"]
+[@@@import Policy_eval, "06_trace_policy_eval.iml"]
 
 open Policy_types
 open Policy_library
 open Policy_properties
+open Policy_eval
 
 let empty_event : event =
   { typ = TaskReceived;
@@ -190,3 +192,72 @@ let verify_bad_trace_is_counterexample_no_tests_before_commit : bool =
 
 let verify_bad_trace_is_counterexample_invalid_goal_target : bool =
   counterexample_goals_reference_valid_artifacts bad_trace_invalid_goal_target
+
+(* ------------------------------------------------------------------------- *)
+(* Checked: the formula policies agree with 08's hand-written checks          *)
+(* ------------------------------------------------------------------------- *)
+
+(* Each policy above is stated twice: as a formula the evaluator (06) reads, and as a
+   hand-written check in 08. On every example trace the two give the same answer, except
+   where noted. *)
+
+theorem rationale_agrees_good =
+  satisfies_formula good_trace policy_all_actions_have_rationale_formula
+  = all_actions_have_rationale good_trace
+[@@by auto]
+
+theorem rationale_agrees_missing_rationale =
+  satisfies_formula bad_trace_missing_rationale policy_all_actions_have_rationale_formula
+  = all_actions_have_rationale bad_trace_missing_rationale
+[@@by auto]
+
+theorem rationale_agrees_no_tests =
+  satisfies_formula bad_trace_no_tests_before_commit policy_all_actions_have_rationale_formula
+  = all_actions_have_rationale bad_trace_no_tests_before_commit
+[@@by auto]
+
+theorem rationale_agrees_invalid_goal =
+  satisfies_formula bad_trace_invalid_goal_target policy_all_actions_have_rationale_formula
+  = all_actions_have_rationale bad_trace_invalid_goal_target
+[@@by auto]
+
+(* On good_trace this one is not checked here: evaluating G (... P (...)) over its seven
+   actions symbolically does not finish within the prover's time limit (the comparison in
+   reference/compare_eval.iml runs it). *)
+
+theorem tests_before_commit_agrees_missing_rationale =
+  satisfies_formula bad_trace_missing_rationale policy_tests_before_commit_formula
+  = tests_before_commit bad_trace_missing_rationale
+[@@by auto]
+
+theorem tests_before_commit_agrees_no_tests =
+  satisfies_formula bad_trace_no_tests_before_commit policy_tests_before_commit_formula
+  = tests_before_commit bad_trace_no_tests_before_commit
+[@@by auto]
+
+theorem tests_before_commit_agrees_invalid_goal =
+  satisfies_formula bad_trace_invalid_goal_target policy_tests_before_commit_formula
+  = tests_before_commit bad_trace_invalid_goal_target
+[@@by auto]
+
+(* The counterexample traces are counterexamples. The other verify_* values above are
+   false as the examples stand, and are left unchecked: good_trace and
+   bad_trace_invalid_goal_target fail 08's wf_trace, because each artifact names a
+   producer action whose outputs do not list it (all_producer_action_ids_match_outputs).
+   Fixing the example data is a separate decision.
+
+   Not stated either: on bad_trace_invalid_goal_target the hand-written
+   goals_reference_valid_artifacts is false while 07's
+   policy_goals_target_formal_models_formula holds. That formula ranges over
+   TermSet (Var "x") with x unbound, a set of one unknown value rather than every
+   artifact, so it holds on every trace; the same is true of
+   policy_generated_tests_require_upstream_state_space_analysis_formula. *)
+
+theorem missing_rationale_is_counterexample =
+  verify_bad_trace_is_counterexample_missing_rationale
+[@@by auto]
+
+theorem no_tests_before_commit_is_counterexample =
+  verify_bad_trace_is_counterexample_no_tests_before_commit
+[@@by auto]
+

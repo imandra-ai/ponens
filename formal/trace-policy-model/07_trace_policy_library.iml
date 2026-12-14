@@ -2,10 +2,8 @@
    Reusable policy constructors, shorthands, and lightweight normalization helpers. *)
 
 [@@@import Policy_types, "01_trace_policy_types.iml"]
-[@@@import Policy_eval, "06_trace_policy_eval.iml"]
 
 open Policy_types
-open Policy_eval
 
 (* ------------------------------------------------------------------------- *)
 (* Basic term constructors                                                    *)

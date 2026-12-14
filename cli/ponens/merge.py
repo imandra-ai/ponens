@@ -58,7 +58,8 @@ def _concat_src(trace):
     so `_top_level_defs` keeps the newest definition of each symbol)."""
     models = [a for a in trace.get("artifacts", []) or []
               if a.get("artifact_type") in _MODEL_TYPES and _model_src(a)]
-    models.sort(key=lambda a: a.get("producer_action_id") or 0)
+    when = lineage.step_time(trace)      # an action's place in time (§8.1 `seq`, else its id)
+    models.sort(key=lambda a: when(a.get("producer_action_id")))
     return "\n".join(_model_src(a) for a in models)
 
 
@@ -92,6 +93,7 @@ def _standing_results(trace):
     set. Returns a list of {result_id, kind, symbol}."""
     arts = trace.get("artifacts", []) or []
     by_id = {a.get("artifact_id"): a for a in arts}
+    when = lineage.step_time(trace)
 
     def _vg_for(vr):
         vg = by_id.get(_payload(vr).get("goal_artifact_id"))
@@ -126,7 +128,7 @@ def _standing_results(trace):
         if not c:
             continue
         kind, sym = c
-        step = a.get("producer_action_id") or 0
+        step = when(a.get("producer_action_id"))
         key = (kind, sym)
         if key not in latest or step > latest[key][0]:
             latest[key] = (step, a)
@@ -248,7 +250,8 @@ def _assumptions_index(trace):
     lacking `target`/`abstraction`, is skipped."""
     out = {}
     models = [a for a in trace.get("artifacts", []) or [] if a.get("artifact_type") in _MODEL_TYPES]
-    models.sort(key=lambda a: a.get("producer_action_id") or 0)
+    when = lineage.step_time(trace)
+    models.sort(key=lambda a: when(a.get("producer_action_id")))
     for a in models:
         for asm in _payload(a).get("assumptions", []) or []:
             if not isinstance(asm, dict):
@@ -462,8 +465,9 @@ def _graded(entry, ours, theirs, theirs_result):
     elif ro < rt:
         entry["preferred"] = "ours"
     else:
-        ours_step = (ours_art or {}).get("producer_action_id") or 0
-        their_step = (their_art or {}).get("producer_action_id") or 0
+        # each in its own trace's time (§8.1 `seq`, else the action id), as before compared across the two
+        ours_step = lineage.step_time(ours)((ours_art or {}).get("producer_action_id"))
+        their_step = lineage.step_time(theirs)((their_art or {}).get("producer_action_id"))
         entry["preferred"] = "theirs" if their_step > ours_step else "ours"
     return entry
 

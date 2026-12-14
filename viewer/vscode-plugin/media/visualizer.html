@@ -2136,12 +2136,33 @@ function cmpSpec(a, b) {
   return 0;
 }
 
+// An action's place in time (Trace Spec §8.1): its `seq` when the trace carries one, else its `id` - the order
+// `ponens` reads every "before", "after" and "latest" in (lineage.step_time). Returns a function from an action id
+// to its time, or null when the actions have no one order (`seq` on some only, repeated, or not an integer):
+// ponens refuses such a trace, and the viewer keeps the list order it was given.
+function _timeOf(trace) {
+  const acts = (trace.actions || []).filter((a) => a && typeof a === 'object');
+  const timed = acts.filter((a) => a.seq != null);
+  if (!timed.length) return (aid) => aid;
+  if (timed.length !== acts.length || timed.some((a) => !Number.isInteger(a.seq))
+      || new Set(timed.map((a) => a.seq)).size !== timed.length) return null;
+  const t = new Map(acts.map((a) => [a.id, a.seq]));
+  return (aid) => (t.has(aid) ? t.get(aid) : aid);
+}
+
 function normalizeTrace(data) {
   // Detect version
   const version = data.spec_version || (data.artifacts ? '1.1' : '1.0');
   data._spec_version = version;
 
   if (version === '1.0') return; // no normalization needed
+
+  // Show the actions in time order (§8.1 `seq`); a trace without `seq` is already in it. Ids are untouched.
+  const when = _timeOf(data);
+  data._time_order_error = !when;
+  if (when && (data.actions || []).some((a) => a && a.seq != null)) {
+    data.actions.sort((x, y) => when(x.id) - when(y.id));
+  }
 
   // Residuals are first-class artifacts (§13, v1.8): fold any legacy top-level `residuals` list into
   // Residual artifacts so the DAG/list render them natively, then expose the residual *surface* back
@@ -4110,12 +4131,13 @@ const _isResolutionArt = (a) => !!a && a.artifact_type === 'ResidualResolution';
 
 function _resolutionsOf(trace) {
   const rows = [];
+  const when = _timeOf(trace) || ((aid) => aid);   // in time (§8.1 `seq`), as lineage.resolutions_of
   (trace.artifacts || []).forEach((a, i) => {
     if (!_isResolutionArt(a)) return;
     const p = a.payload || {};
     if (!p.residual_id) return;
     rows.push({
-      order: Number.isFinite(a.producer_action_id) ? a.producer_action_id : Infinity,
+      order: Number.isFinite(a.producer_action_id) ? when(a.producer_action_id) : Infinity,
       i,
       residual_id: p.residual_id,
       row: {
@@ -4871,8 +4893,9 @@ function _dagListHtml() {
   }).join('');
   const filterLabel = `<span class="dag-flabel">Filter by type <span class="dag-flabel-hint">— click to toggle</span></span>`;
 
-  // Order by producer action # (creation order); newest first by default, flippable via the header.
-  const ord = (a) => (a.producer_action_id != null ? Number(a.producer_action_id) : -1);
+  // Order by when the producer action happened (§8.1 `seq`, else its #); newest first by default, flippable via the header.
+  const when = _timeOf(traceData) || ((aid) => aid);
+  const ord = (a) => (a.producer_action_id != null ? Number(when(a.producer_action_id)) : -1);
   const shownArts = arts.filter((a) => active(a.artifact_type))
     .sort((a, b) => (_dagListSortDesc ? 1 : -1) * (ord(b) - ord(a)));
   const rows = shownArts.map((a) => {

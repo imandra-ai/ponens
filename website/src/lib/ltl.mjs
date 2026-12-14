@@ -223,7 +223,21 @@ function evalAt(n, i, trace, meta) {
   throw { unsupported: true, reason: "unknown node" };
 }
 
-// Evaluate a policy formula against a finite trace (a list of action objects).
+// Time order (Trace Spec §8.1). The evaluator is positional: position i is the i-th action in TIME. Actions that
+// carry `seq` are put in `seq` order (as `ponens trace check` orders them; their `id` stays their identity); a list
+// with no `seq` is taken in the order given. `seq` on some actions only, a repeated `seq`, or one that is not an
+// integer gives no one time order: ponens refuses such a trace, so this abstains rather than guess.
+export function inTimeOrder(trace) {
+  const timed = trace.filter((a) => a && a.seq != null);
+  if (!timed.length) return trace;
+  if (timed.length !== trace.length || timed.some((a) => !Number.isInteger(a.seq))
+      || new Set(timed.map((a) => a.seq)).size !== timed.length) {
+    throw { unsupported: true, reason: "the actions have no one time order: give every action a distinct integer `seq`, or none" };
+  }
+  return [...trace].sort((x, y) => x.seq - y.seq);
+}
+
+// Evaluate a policy formula against a finite trace (a list of action objects), in time order (`inTimeOrder`).
 // Returns:
 //   { ok:false, error }                         — couldn't parse
 //   { ok:true, supported:false, reason }         — uses a construct outside v1
@@ -235,6 +249,7 @@ export function evaluate(formula, trace, meta = {}) {
   try { ast = parse(formula); }
   catch (e) { if (e && e.unsupported) return { ok: true, supported: false, reason: e.reason }; return { ok: false, error: String((e && e.message) || e) }; }
   try {
+    trace = inTimeOrder(trace);   // `per` and `witness` index the actions in time order
     const n = trace.length;
     const topTemporal = ast.k === "un" && ["G", "F", "H", "X", "P"].includes(ast.op);
     const body = topTemporal ? ast.x : ast;

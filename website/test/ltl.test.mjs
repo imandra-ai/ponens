@@ -66,5 +66,16 @@ check("unsupported P_chain", "G(EditFile ∧ high_stakes_path → P_chain(Verifi
 check("unsupported quantifier", "¬∃ r ∈ residuals . r.severity = Critical", [A("ReadFile")],
   "UNSUPPORTED:quantifiers (∀ / ∃) are structural — try the CLI");
 
+// Time order (Trace Spec §8.1): actions carrying `seq` are evaluated in `seq` order, not list order
+const F_TEST_AFTER = "G(EditFile → F(RunTests))";
+check("seq: a test asked before the edit does not test it", F_TEST_AFTER,
+  [A("EditFile", { seq: 2 }), A("RunTests", { seq: 1, status: "completed" })], false);
+check("seq: the same list without seq reads in list order", F_TEST_AFTER,
+  [A("EditFile"), A("RunTests", { status: "completed" })], true);
+check("seq: on some actions only - abstains", F_TEST_AFTER, [A("EditFile", { seq: 1 }), A("RunTests")],
+  "UNSUPPORTED:the actions have no one time order: give every action a distinct integer `seq`, or none");
+check("seq: repeated - abstains", F_TEST_AFTER, [A("EditFile", { seq: 1 }), A("RunTests", { seq: 1 })],
+  "UNSUPPORTED:the actions have no one time order: give every action a distinct integer `seq`, or none");
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

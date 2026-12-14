@@ -13,6 +13,7 @@ from .formatting import (
     color_status, time_ago, table, heading,
 )
 from . import trace as trace_mod
+from .lineage import TimeOrderError
 from . import registry as registry_mod
 from . import demos as demos_mod
 from . import otel as otel_mod
@@ -723,6 +724,12 @@ def main():
             sys.exit(result)
     except RuntimeError as e:
         print(red(f"Error: {e}"), file=sys.stderr)
+        sys.exit(1)
+    except TimeOrderError as e:
+        # A trace with no one time order (§8.1 `seq` on some actions only, or repeated) is refused by
+        # every command that reads "before" or "after", rather than ordered by a guess.
+        print(red(f"Error: {e}"), file=sys.stderr)
+        print("  Run `ponens trace validate` on the trace for the rule.", file=sys.stderr)
         sys.exit(1)
     except KeyboardInterrupt:
         pass

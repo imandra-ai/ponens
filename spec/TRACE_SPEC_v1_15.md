@@ -34,6 +34,14 @@
 >   region may carry `invariant_checked` and a `sample` point with the model's output there.
 > - **An `EditFile` that created its file** says so (`created`, §8.1).
 >
+> **Also in 1.15 (additive, ponens after 1.22.0): time order apart from identity** (§8.1). An action may carry
+> **`seq`**, an integer: its place in time, lower earlier. An action's `id` stays its identity - what
+> `producer_action_id`, `introduced_by_action_id` and meta-action membership point at - and `seq` is the clock every
+> "before", "after", "next" and "latest" reads. A trace either gives every action a `seq`, all distinct, or none;
+> without it the order is `id`, exactly as before, so every existing trace is read unchanged. A trace with `seq` on
+> some actions only, or a repeated `seq`, is **invalid**. Note for consumers: a ponens that predates `seq` ignores it
+> and orders by `id`.
+>
 > **Also in 1.14 (additive):**a `VerificationGoal` may carry `model_symbols` (§10.3), from which a merge takes the
 > closure of a result about a subject (§15.3); and the 1.7 freshness fallback reads a `Diff`'s `target_symbol`
 > (§18.3).
@@ -466,8 +474,30 @@ type action_common =
   ; reproducibility : action_reproducibility option
   ; meta_action_id : string option   (* enclosing meta-action, §8.4 *)
   ; created : bool option            (* 1.15: an EditFile that created its file - a CreateFile shown as the edit it is *)
+  ; seq : int option                 (* 1.15: the action's place in time, lower earlier; `id` stays its identity *)
   }
 ```
+
+### Identity and time order (`id`, `seq`)
+
+An action's **`id`** is its identity: unique within the trace, and what every reference to the action names
+(`producer_action_id`, `introduced_by_action_id`, a meta-action's `action_ids`, a decision option's
+`next_action_id`). An action's **`seq`**, when present, is its **place in time**: of two actions, the one with the
+lower `seq` happened first. A producer whose actions keep a permanent identity while their time order differs from
+it - a test asked for before an edit but reported after it, an unreported change placed after the last edit of its
+file - writes the identity in `id` and the order in `seq`, and never renumbers `id` to encode time.
+
+- **Time order.** Every temporal reading of the trace uses `seq`: the positions the policy language evaluates over
+  (POLICY_LANGUAGE §2.8 - `G`, `F`, `X`, `U`, `P`, `H`, `S`, `S_last` and the scoped past operators), data-flow order
+  (an input is produced *before* the action that uses it), the order resolutions and amendments are applied in
+  (§13.3a, §18.3a), the latest result for a criterion or symbol, and "a later change" in freshness (§18.3).
+- **Fallback.** A trace in which **no** action carries `seq` is ordered by `id`, exactly as before `seq` existed.
+- **All or none, distinct.** When any action carries `seq`, every action must, and no two may share a value. `seq`
+  need not start at 1 or be contiguous. A trace that breaks this is **invalid** - the same treatment as a duplicate
+  `id` - and is refused rather than ordered by a tie-break: a tie or a partial clock is exactly the ambiguity `seq`
+  exists to remove, so no "before" or "after" is read from it. `ponens trace validate` reports it, `trace check`
+  evaluates no policy over it, and an evaluator handed one directly returns `unknown`. A `seq` of `null` is absent.
+- **List order** carries no meaning of its own: a producer may list actions in `id` order, `seq` order or any other.
 
 ### Activity actions
 
@@ -1968,6 +1998,7 @@ may be projected to JSON as:
 ```json
 {
   "id": 4,
+  "seq": 4,
   "category": "reasoning",
   "type": "Verify",
   "label": "...",

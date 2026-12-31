@@ -7,7 +7,7 @@ This file is the single source for release news: the matching section becomes th
 notes, and the website's **/whats-new** page renders this file directly. Keep a
 `## [x.y.z]` heading per version, with `### Added` / `### Changed` / `### Fixed` subsections.
 
-## [Unreleased]
+## [1.23.0] — 2026-12-31
 
 An action's time order is no longer its `id`. An action may carry `seq`, its place in time; its `id` stays its
 identity, what artifacts point at. A producer whose actions keep a permanent identity but happen in another order -

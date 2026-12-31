@@ -9,7 +9,6 @@ run ``ponens trace check`` against it.
 
 import json
 import os
-import shutil
 import sys
 
 from .formatting import heading, table, cyan, gray, green
@@ -85,6 +84,7 @@ def cmd_demos_get(args):
         with open(src) as f:
             sys.stdout.write(f.read())
         return 0
+    import shutil
     shutil.copy(src, args.output)
     print(green(f"wrote {args.output}") + gray(f"  ({s.get('name', '')})"))
     return 0

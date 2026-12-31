@@ -16,7 +16,6 @@ import json
 import os
 import re
 import sys
-import uuid
 from collections import Counter
 from datetime import datetime, timezone
 
@@ -312,6 +311,7 @@ def _build_action(ev, aid, cur_dir, active_task):
 def build_trace(parsed, title=None, summarize=False):
     """The agent-agnostic core: a normalized event stream -> a trace. `parsed` is an
     adapter's output: {"events", "model", "assistant", "last_reasoning"}."""
+    import uuid
     events = parsed.get("events", [])
     model = parsed.get("model", "unknown")
     assistant = parsed.get("assistant", "ponens")

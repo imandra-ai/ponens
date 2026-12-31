@@ -100,9 +100,10 @@ def _outcomes(regions):
     return labels
 
 
-def _entries_for(trace):
-    """symbol → the result records the record holds for it, newest first, with kind and regions."""
-    b = blamemod.blame(trace)
+def _entries_for(trace, blame_out=None):
+    """symbol → the result records the record holds for it, newest first, with kind and regions.
+    `blame_out` is `blame.blame(trace)`, when the caller has already computed it."""
+    b = blame_out if blame_out is not None else blamemod.blame(trace)
     # Where each symbol actually lives, from the SourceCode artifacts. A result record names the MODEL
     # it ran on, which for a decomposition is a .iml — true, and not what a reader means by "where".
     declared = {}
@@ -189,7 +190,7 @@ def _headline(ent):
                 recs[0])
 
 
-def symbols(trace, reqs=None, cwd=None):
+def symbols(trace, reqs=None, cwd=None, blame_out=None):
     """The index: one record per symbol the record knows anything about. Enough to decide whether to
     ask a second question, never enough to answer one.
 
@@ -200,11 +201,13 @@ def symbols(trace, reqs=None, cwd=None):
     became invisible the moment anything weaker happened afterwards, and the index contradicted `blame`
     about the same trace. A later run does not retract an earlier proof.
 
-    History is still not what an index is for - `trace symbol <name>` lists every record, newest first."""
-    ent = _entries_for(trace)
+    History is still not what an index is for - `trace symbol <name>` lists every record, newest first.
+
+    `blame_out` is `blame.blame(trace)`, when the caller has already computed it (`trace reading`)."""
+    ent = _entries_for(trace, blame_out)
     req_of = {}
     if reqs:
-        for r in (requirements(trace, reqs, cwd=cwd) or {}).get("requirements") or []:
+        for r in (requirements(trace, reqs, cwd=cwd, blame_out=blame_out) or {}).get("requirements") or []:
             for s in r.get("symbols") or []:
                 name = s.get("symbol") if isinstance(s, dict) else s
                 if name:
@@ -363,6 +366,30 @@ def cmd_symbol(args):
     return 0 if res.get("known") is not False else 0
 
 
+def reading(trace):
+    """`trace reading`: what `trace overview`, `trace residuals`, `trace blame` and `trace symbols` print
+    with `--json` and no other option, from one read of the trace. Each value is that command's own
+    JSON; the blame projection, which `overview` and `symbols` also read, is computed once and passed
+    to them."""
+    from .overview import overview
+    from .trace import residuals_of
+    blame_out = blamemod.blame(trace)
+    return {
+        "overview": overview(trace, blame_out=blame_out),
+        "residuals": residuals_of(trace),
+        "blame": blame_out,
+        "symbols": symbols(trace, blame_out=blame_out),
+    }
+
+
+def cmd_reading(args):
+    # JSON whether or not `--json` is given: the reading is for a program, and a person has the four
+    # commands it is made of.
+    from .trace import load_trace
+    print(json.dumps(reading(load_trace(args.trace_file)), indent=2, ensure_ascii=False))
+    return 0
+
+
 def register(trace_sub):
     p = trace_sub.add_parser("symbols", help="The index: every symbol the record knows something about, with its grade and freshness — small enough to carry in a prompt")
     p.add_argument("trace_file")
@@ -370,6 +397,11 @@ def register(trace_sub):
     p.add_argument("--cwd", help="Repository root the requirements' files are relative to")
     p.add_argument("--json", action="store_true", help="Output raw JSON")
     p.set_defaults(func=cmd_symbols)
+
+    p = trace_sub.add_parser("reading", help="overview, residuals, blame and symbols as one JSON, from one read of the trace - what a host that reads all four asks for")
+    p.add_argument("trace_file")
+    p.add_argument("--json", action="store_true", help="Output raw JSON (the only output; accepted like the other read commands)")
+    p.set_defaults(func=cmd_reading)
 
     p = trace_sub.add_parser("symbol", help="What is known about one symbol, and whether it is still true")
     p.add_argument("trace_file")

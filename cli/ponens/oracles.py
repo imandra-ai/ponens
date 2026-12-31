@@ -25,9 +25,6 @@ import datetime as _dt
 import hashlib
 import json
 import os
-import shutil
-import subprocess
-import tempfile
 
 # --- taxonomy ---------------------------------------------------------------
 
@@ -341,6 +338,7 @@ class Oracle:
 
 def _codelogician_bin():
     """The codelogician-lite command: env override (CODELOGICIAN_CLI) then PATH."""
+    import shutil
     return os.environ.get("CODELOGICIAN_CLI") or shutil.which("codelogician-lite")
 
 
@@ -396,6 +394,8 @@ def _codelogician_lite_runner(target, context=None):
     fields of a VerificationResult payload. Dependency-injectable so tests / CLI-less environments
     don't require the tool. ImandraX (over the CodeLogician CLI) is the engine.
     """
+    import subprocess
+    import tempfile
     iml = target.get("iml_code") if isinstance(target, dict) else None
     fingerprint = hashlib.sha256((iml or "").encode("utf-8")).hexdigest()[:16] if iml else None
     binp = _codelogician_bin()
@@ -642,10 +642,12 @@ class SubprocessTesterOracle(Oracle):
 
     @staticmethod
     def _run(command, cwd=None, timeout=None):
+        import subprocess
         proc = subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=timeout or 600)
         return {"exit_code": proc.returncode, "stdout": proc.stdout, "stderr": proc.stderr}
 
     def invoke(self, target, context=None):
+        import subprocess
         command = target.get("command") if isinstance(target, dict) else target
         if isinstance(command, str):
             command = command.split()

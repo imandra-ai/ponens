@@ -6,25 +6,8 @@ import fnmatch
 import json
 import os
 import sys
-import tempfile
-import uuid
-import webbrowser
-import http.server
-import threading
 from datetime import datetime, timezone
 
-from .policy_compiler import (
-    tokenize, Parser, ParseError,
-    check_policy as syntax_check_policy,
-    Globally, Finally, Previously, Historically, Next,
-    PTarget, PChain, SinceLast, Since, Until,
-    Implies, And, Or, Not,
-    Atom, AtomWithArgs, FieldNeEmpty, StartEvent, EndEvent,
-    ForAll, Exists, ExistsUnique, FieldAccess, Compare, Count,
-    RawStructural, FuncApp, SetLiteral, Ancestors,
-    ACTION_TYPES, ARTIFACT_TYPES, PREDICATES, EVIDENCE_PREDICATES, effective_formula,
-    STRUCTURAL_POLICIES,
-)
 from . import goals as goalops
 from . import lineage
 from . import merge as mergeops
@@ -110,6 +93,7 @@ def _warn_if_invalid(trace, path):
 
 
 def save_trace(path, trace):
+    import tempfile
     trace['timestamp'] = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     dir_name = os.path.dirname(os.path.abspath(path))
     fd, tmp_path = tempfile.mkstemp(dir=dir_name, suffix='.json')
@@ -128,6 +112,7 @@ def save_trace(path, trace):
 # ================================================================
 
 def create_empty_trace(model='example-model', assistant='ponens'):
+    import uuid
     return {
         'trace_id': f'trace-{uuid.uuid4().hex[:12]}',
         'spec_version': '1.1',
@@ -264,6 +249,7 @@ _SEVERITY_RANK = {'info': 0, 'low': 1, 'medium': 2, 'high': 3, 'critical': 4}
 
 def _field_value(node, ctx):
     """Resolve a comparison operand to a concrete value."""
+    from .policy_compiler import Atom, FieldAccess
     if isinstance(node, FieldAccess):
         obj = (ctx or {}).get(node.var)
         return obj.get(node.field) if isinstance(obj, dict) else None
@@ -273,6 +259,7 @@ def _field_value(node, ctx):
 
 
 def _eval_compare(node, ctx):
+    from .policy_compiler import Atom
     left = _field_value(node.left, ctx)
     right = node.right.name if isinstance(node.right, Atom) else None
     op = node.op
@@ -502,6 +489,12 @@ def k_any(xs):
 
 
 def evaluate_formula(node, trace, ctx=None):
+    from .policy_compiler import (
+        Globally, Finally, Previously, Historically, Next, PTarget, PChain, SinceLast, Since, Until, Implies,
+        And, Or, Not, Atom, AtomWithArgs, FieldNeEmpty, StartEvent, EndEvent, ForAll, Exists, ExistsUnique,
+        FieldAccess, Compare, Count, RawStructural, FuncApp, ACTION_TYPES, ARTIFACT_TYPES,
+        EVIDENCE_PREDICATES,
+    )
     if isinstance(node, (ForAll, Exists, ExistsUnique)):
         if node.set_name in DERIVED_COLLECTIONS and node.set_name not in trace:
             coll = DERIVED_COLLECTIONS[node.set_name](trace)
@@ -1081,6 +1074,7 @@ def _temporal_witnesses(ast, trace):
 
 def _temporal_witnesses3(ast, trace):
     """As `_temporal_witnesses`, with a third list: the actions where it is unknown whether the policy holds."""
+    from .policy_compiler import Globally, Implies, Not
     ev, vi, un = [], [], []
     if not isinstance(ast, Globally):
         return ev, vi, un
@@ -1103,6 +1097,7 @@ def _temporal_witnesses3(ast, trace):
 
 def undetermined_actions(policy, trace):
     """The actions at which it is unknown whether a `G(...)` policy holds (an `undetermined` result's where)."""
+    from .policy_compiler import tokenize, Parser, effective_formula
     try:
         return _temporal_witnesses3(Parser(tokenize(effective_formula(policy)), effective_formula(policy), policy.get('name', '')).parse(), trace)[2]
     except Exception:
@@ -1186,6 +1181,7 @@ def evaluate_policy_full(policy, trace):
     The policy's `oracle` / `reasoner` field is ENFORCED: it is desugared into the checked formula
     (`policy_compiler.effective_formula`, ORACLE_SPEC v0.2 §6), so a policy that names an oracle fails
     when the evidence it ranges over was produced by something else — or by nothing attributable."""
+    from .policy_compiler import tokenize, Parser, RawStructural, effective_formula, STRUCTURAL_POLICIES
     formula_str = effective_formula(policy)
     name = policy.get('name', '')
     if not formula_str:
@@ -1223,6 +1219,10 @@ def policy_applicability(policy, trace):
     that pass as compliance is how a rule appears to protect code it never looked at. True when the
     trigger occurred (or the shape has no trigger to test); False when the pass was vacuous; None when
     it could not be told (structural policies, parse failures)."""
+    from .policy_compiler import (
+        tokenize, Parser, Globally, Implies, And, ForAll, Exists, ExistsUnique, effective_formula,
+        STRUCTURAL_POLICIES,
+    )
     formula_str = effective_formula(policy)
     if not formula_str or policy.get('name', '') in STRUCTURAL_POLICIES:
         return None
@@ -2741,6 +2741,7 @@ def _faithfulness_findings(trace):
 
 
 def cmd_check(args):
+    from .policy_compiler import check_policy as syntax_check_policy
     trace = load_trace(args.trace_file, warn_invalid=False)
     errors, _ = validate_trace(trace)
     if errors:
@@ -2979,14 +2980,21 @@ def cmd_status(args):
     return 0
 
 
+def residuals_of(trace, derived=False):
+    """What `trace residuals` lists: the residual surface, and with `derived` the computed
+    stale-evidence residuals it does not already name."""
+    residuals = lineage.residual_surface(trace)
+    if derived:
+        seen = {r.get('residual_id') for r in residuals}
+        residuals += [r for r in goalops.stale_evidence(trace) if r.get('residual_id') not in seen]
+    return residuals
+
+
 def cmd_residuals(args):
     """List the trace's residual surface — its negative space (Trace Spec §13). With --derived,
     also include computed stale-evidence residuals."""
     trace = load_trace(args.trace_file)
-    residuals = lineage.residual_surface(trace)
-    if getattr(args, 'derived', False):
-        seen = {r.get('residual_id') for r in residuals}
-        residuals += [r for r in goalops.stale_evidence(trace) if r.get('residual_id') not in seen]
+    residuals = residuals_of(trace, derived=getattr(args, 'derived', False))
 
     if getattr(args, 'web', False):
         return launch_viewer(trace, args.trace_file)
@@ -3277,6 +3285,8 @@ def launch_viewer(trace, trace_file=None):
     """Escalate to the rich view: the collaborative hub page if the trace has been
     pushed, otherwise the local self-contained visualizer. Headless-safe — never
     blocks, and prints the URL/path when no browser can be opened."""
+    import tempfile
+    import webbrowser
     # Smart target: a pushed trace opens the hub's collaborative view.
     if trace_file:
         try:

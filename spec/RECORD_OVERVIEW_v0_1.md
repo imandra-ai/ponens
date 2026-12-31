@@ -4,7 +4,7 @@
 
 **Version:** 0.1  
 **Status:** Draft  
-**Purpose:** How a reasoning trace is *read* - where a record stands, in five words (requirement · evidence · gap · record · gate) - as one JSON every renderer consumes, so that no renderer re-derives semantics. Companion to `TRACE_SPEC_v1_13.md` (§11.2-11.3 conformance against a reference, §18 goals). Implemented by `ponens trace requirements`, `ponens trace overview` and `ponens trace integrity` (ponens ≥ 1.13).
+**Purpose:** How a reasoning trace is *read* - where a record stands, in five words (requirement · evidence · gap · record · gate) - as one JSON every renderer consumes, so that no renderer re-derives semantics. Companion to `TRACE_SPEC_v1_13.md` (§11.2-11.3 conformance against a reference, §18 goals). Implemented by `ponens trace requirements`, `ponens trace overview` and `ponens trace integrity` (ponens ≥ 1.13), and `ponens trace reading` (unreleased).
 
 Everything a person reads about a record is said with five nouns and their states. The formal terms of
 TRACE_SPEC (artifact, residual, policy, conformance, reference artifact, acceptance item) stay in the
@@ -176,6 +176,21 @@ every symbol's best result by grade (a failed tested result still counts as `tes
 `next[]` carries `requirement` (the id, when the goal is `binding:<id>`), `goal`, `item`, `severity`.
 Freshness note: a ConformanceResult with no fingerprint and no `engine` is of unknown freshness (the
 blame rule), and unknown is never assumed fresh — so such a row is `out_of_date` ("freshness unknown").
+
+## `ponens trace reading <trace> [--json]`
+
+For a host that reads a record the four ways at once: one JSON whose values are what `trace overview`,
+`trace residuals`, `trace blame` and `trace symbols` each print with `--json` and no other option.
+
+```json
+{"overview": {...}, "residuals": [...], "blame": {"symbols": {...}, "unattributed": [...]},
+ "symbols": {"symbols": [...], "summary": {...}}}
+```
+
+The trace is read once, so an invalid trace is warned about once, and a trace the four commands refuse
+(missing, unreadable, no one time order) is refused with the same message and exit status. The blame
+projection, which `overview` and `symbols` both read, is computed once. The output is JSON with or
+without `--json`.
 
 ## `ponens trace integrity <before> <after> [--json]`
 

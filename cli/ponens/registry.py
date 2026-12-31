@@ -9,19 +9,14 @@ gallery source is used. Policies are referenced by id, optionally qualified by s
 on ambiguity. Each gallery source keeps its own hash-verified cache.
 """
 
-import glob
 import hashlib
 import json
 import os
 import sys
-import tomllib
-import urllib.request
-import urllib.error
 
 from .formatting import (
     bold, gray, red, green, yellow, blue, cyan, magenta, underline, table, heading,
 )
-from .policy_compiler import CheckError, check_policy
 
 DEFAULT_GALLERY_URL = "https://ponens.dev/gallery/policies"
 
@@ -55,6 +50,7 @@ def _project_sources_path():
 def _read_sources_file(path):
     if not path or not os.path.exists(path):
         return []
+    import tomllib
     with open(path, "rb") as f:
         return tomllib.load(f).get("source", [])
 
@@ -112,6 +108,8 @@ def _gallery_cache_dir(name):
 
 
 def _fetch(url):
+    import urllib.error
+    import urllib.request
     try:
         with urllib.request.urlopen(url) as resp:
             return resp.read().decode()
@@ -141,6 +139,7 @@ def _entry_from_policy(p):
 
 
 def _local_catalog(source):
+    import glob
     d = os.path.abspath(source.get("path", ""))
     if not os.path.isdir(d):
         raise FileNotFoundError(f"local source '{source['name']}' path not found: {d}")
@@ -572,6 +571,7 @@ def cmd_policies_lint(args):
     linting ran — per-policy verdicts are in the records; without it, exits 1
     if any policy is invalid. An unreadable or malformed input file exits 1.
     """
+    from .policy_compiler import CheckError, check_policy
     try:
         with open(args.policy_file) as f:
             policy_data = json.load(f)

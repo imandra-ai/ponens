@@ -27,6 +27,16 @@ read exactly as before.
   that is not an integer is a `trace validate` error (rule `time-order`), so `trace check` evaluates no policy over
   it; an evaluator handed one returns `unknown` ("Not evaluated: the actions cannot be put in time order"), and any
   other command that orders actions stops with that error rather than guess. The browser evaluator abstains.
+- **`trace reading`**: `trace overview`, `trace residuals`, `trace blame` and `trace symbols` as one JSON -
+  `{"overview", "residuals", "blame", "symbols"}`, each value exactly what that command prints with `--json` - from
+  one read of the trace, with the blame projection computed once. A host that read all four started four
+  processes and loaded the trace four times (RECORD_OVERVIEW, `trace reading`).
+
+### Changed
+- **`ponens` starts faster**: the hub client (and urllib, http.client and ssl under it), the policy compiler, the
+  package metadata `--version` reads, and the tempfile, subprocess and browser modules are imported by the commands
+  that use them rather than when the CLI starts. `import ponens.cli` drops from about 62 ms to about 14 ms, and a
+  local `trace` read from about 113 ms to about 75 ms. Every command's behaviour is unchanged.
 
 ## [1.22.0] — 2026-10-13
 

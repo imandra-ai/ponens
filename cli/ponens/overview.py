@@ -528,11 +528,11 @@ def gate(trace):
 _NEXT_KIND = {"establish": "meet"}
 
 
-def next_steps(trace, limit=None):
+def next_steps(trace, limit=None, enriched=None):
     """`goals.next_steps` in the five words: kinds fix · meet · refresh · gap · optional, the requirement
-    id resolved from the goal id."""
+    id resolved from the goal id. `enriched` is `goals.enrich` of the trace, when the caller has it."""
     out = []
-    for s in goalops.next_steps(trace, limit=limit):
+    for s in goalops.next_steps(trace, limit=limit, enriched=enriched):
         gid = s.get("goal_id")
         req = gid[len("binding:"):] if isinstance(gid, str) and gid.startswith("binding:") else None
         out.append({"kind": _NEXT_KIND.get(s["kind"], s["kind"]), "label": s.get("label"), "why": s.get("why"),
@@ -572,16 +572,18 @@ def record_health(trace):
     }
 
 
-def overview(trace, reqs=None, cwd=None):
-    """RECORD_OVERVIEW §overview: one JSON with everything a screen shows."""
+def overview(trace, reqs=None, cwd=None, blame_out=None):
+    """RECORD_OVERVIEW §overview: one JSON with everything a screen shows. `blame_out` is
+    `blame.blame(trace)`, when the caller has already computed it (`trace reading`)."""
     enriched = goalops.enrich(copy.deepcopy(trace))
-    blame_out = blameops.blame(trace)
+    if blame_out is None:
+        blame_out = blameops.blame(trace)
     req = requirements(trace, reqs, cwd=cwd, enriched=enriched, blame_out=blame_out)
     g = gate(trace)
     gp = gaps(enriched, blame_out)
     return {
         "requirements": req["requirements"], "summary": req["summary"],
-        "gaps": gp, "gate": g, "next": next_steps(trace),
+        "gaps": gp, "gate": g, "next": next_steps(trace, enriched=enriched),
         "evidence": evidence_summary(blame_out), "record": record_health(trace),
         "standing": standing_of(enriched),
         "counts": {"gaps": {s: sum(1 for x in gp if x["state"] == s) for s in ("missing", "assumed", "failed", "out_of_date")}},

@@ -3,11 +3,8 @@
 import argparse
 import json
 import os
-import platform
-import subprocess
 import sys
 
-from .client import api, hub_url
 from .formatting import (
     bold, gray, red, green, yellow, blue, magenta, cyan, white, underline,
     color_status, time_ago, table, heading,
@@ -29,6 +26,18 @@ from . import oracles as oracles_mod
 # ── Helpers ─────────────────────────────────────────────────────
 
 
+# The hub client is imported when a hub command runs, not when the CLI starts: it pulls in urllib,
+# http.client and ssl, which no local `trace` command uses.
+def api(method, path, body=None):
+    from .client import api as _api
+    return _api(method, path, body)
+
+
+def hub_url():
+    from .client import hub_url as _hub_url
+    return _hub_url()
+
+
 def _ensure_list(data):
     """Normalize API response to a list."""
     if isinstance(data, list):
@@ -39,6 +48,8 @@ def _ensure_list(data):
 
 
 def _open_browser(url: str):
+    import platform
+    import subprocess
     plat = platform.system()
     if plat == "Darwin":
         subprocess.Popen(["open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -482,6 +493,15 @@ def _pkg_version() -> str:
         return "0+unknown"
 
 
+class _VersionAction(argparse._VersionAction):
+    """`--version`, reading the package version only when asked: importlib.metadata costs more to
+    import than any `trace` command takes to run."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        self.version = f"ponens {_pkg_version()}"
+        super().__call__(parser, namespace, values, option_string)
+
+
 def cmd_version(args):
     """What this ponens is, for a consumer deciding whether to trust its answers: the package version
     and the newest trace spec it reads (`--version` prints only the former, for people)."""
@@ -501,7 +521,7 @@ def build_parser():
         prog="ponens",
         description="Author, share, review, govern, and validate reasoning traces",
     )
-    parser.add_argument("--version", action="version", version=f"ponens {_pkg_version()}")
+    parser.add_argument("--version", action=_VersionAction)
     subparsers = parser.add_subparsers(dest="command")
 
     p = subparsers.add_parser("version", help="Show the ponens version and the newest trace spec it reads")

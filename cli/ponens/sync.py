@@ -8,16 +8,13 @@ publishes it to a hub backend; `pull` fetches collaboration state read-only;
 The local gate (`trace check`) is offline; these verbs are the network layer.
 """
 
-import glob
 import hashlib
 import json
 import os
 import re
-import subprocess
 import sys
 from datetime import datetime, timezone
 
-from .client import api, hub_url
 from .trace import load_trace, save_trace
 from .formatting import bold, gray, red, green, yellow, cyan, magenta, underline, color_status
 
@@ -25,6 +22,18 @@ from .formatting import bold, gray, red, green, yellow, cyan, magenta, underline
 # `signatures` is excluded so a signer signs the content and appending the signature doesn't
 # invalidate it — letting multiple parties co-sign the same content_hash (see signing.py).
 HASH_EXCLUDE = {"timestamp", "content_hash", "repo", "branch", "commit_sha", "signatures"}
+
+
+# The hub client is imported when a hub call is made, not with this module (which `ponens` imports at
+# start): it pulls in urllib, http.client and ssl.
+def api(method, path, body=None):
+    from .client import api as _api
+    return _api(method, path, body)
+
+
+def hub_url():
+    from .client import hub_url as _hub_url
+    return _hub_url()
 
 
 def _err(msg):
@@ -41,6 +50,7 @@ def _now():
 # ----------------------------------------------------------------------------
 
 def _git(*args):
+    import subprocess
     return subprocess.run(["git", *args], capture_output=True, text=True)
 
 
@@ -117,6 +127,7 @@ def ponens_dir():
 
 
 def find_trace_file(args):
+    import glob
     if getattr(args, "file", None):
         if not os.path.exists(args.file):
             _err(f"trace file not found: {args.file}")

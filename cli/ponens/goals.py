@@ -1769,12 +1769,13 @@ def _unattached_of_type(enriched, art_type, item):
     return out
 
 
-def next_steps(trace, limit=None):
+def next_steps(trace, limit=None, enriched=None):
     """Ordered next steps over an (un-enriched) trace: [{kind, priority, goal_id, item_id, label, why,
     suggested, evidence_ref}] — see the module comment for the order. `kind` in fix | establish |
-    refresh | gap | optional."""
+    refresh | gap | optional. `enriched` is `enrich(trace)` when the caller already has it; it is
+    only read."""
     import copy
-    e = enrich(copy.deepcopy(trace))
+    e = enriched if enriched is not None else enrich(copy.deepcopy(trace))
     stale = {}
     for r in lineage.residual_surface(e):
         if r.get("derived") and r.get("kind") in ("stale_evidence", "detached_evidence") and _lc(r.get("status") or "open") == "open":

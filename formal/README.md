@@ -14,8 +14,9 @@ or directly: `imandrax-cli check formal/machine/trace_machine.iml` (its header s
 
 `check.sh` checks every file the manifest lists, the reference model's files included, each under a time limit
 (`CHECK_TIMEOUT`, default 300 s, tried once more on a timeout), so a model that stops finishing fails the gate
-rather than hanging it. No CI
-workflow runs it: run it before merging a change under `formal/`.
+rather than hanging it. The `Formal models` workflow (`.github/workflows/formal.yml`) runs it on every
+pull request that touches `formal/` and on `main`, with the API key from the repository secret
+`IMANDRAX_API_KEY`.
 
 ## The state machine — the trace IS the state (`machine/trace_machine.iml`)
 
@@ -56,6 +57,11 @@ Trace and Policy specs project to a wire format. Policies are evaluated over the
 (`03` `timeline`: by `seq`, else by `id`, Trace Spec §8.1), with the fallback proved - without `seq`, a trace
 listed in id order is its own timeline - and `wf_trace` requiring `seq` on every action, distinct, or on none
 (`08` checks a worked example both ways). Every file checks in seconds.
+
+`09_trace_policy_examples` checks its examples: every trace is well-formed (08's `wf_trace`), each bad
+trace breaks only the policy its name says, every policy formula agrees with 08's hand-written check on
+every trace, and each of those four policies passes on a trace that satisfies it and fails on one that
+violates it. Each is a theorem, so a false one fails the gate.
 
 The evaluator is three files. `06a_policy_ops` holds the temporal and quantifier operators as small list
 functions (the same `g_all` / `f_some` as `machine/policy.iml`) and the positions each operator reads;

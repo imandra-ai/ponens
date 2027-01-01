@@ -395,26 +395,38 @@ let policy_high_stakes_edit_requires_reasoning_formula : policy_formula =
              ; state_space_analysis_result artifact_var
              ; status_is artifact_var "passed" ])))
 
-let policy_goals_target_formal_models_formula : policy_formula =
-  forall_in
-    "x"
-    (TermSet artifact_var)
-    (mk_implies
-       (is_verification_goal (Var "x"))
-       (formal_model_artifact (artifact_target_artifact_id_term (Var "x"))))
+(* The two policies below are about every artifact of the trace (gallery:
+   goals_reference_valid_artifacts, generated_tests_require_decomposition). The policy
+   language has no term for "all the trace's artifacts", so they range over the actions and,
+   at each, over the artifacts that action outputs: G (forall x in outputs(a) . ...). On a
+   well-formed trace (08's wf_trace) every artifact that names its producer action is among
+   that action's outputs, so this is every artifact that has a producer; an artifact with no
+   producer action is not covered. 09 checks that each agrees with 08's hand-written check
+   on every example trace, and fails on a trace that violates it. *)
 
+(* Every verification goal targets a formal model of the trace. *)
+let policy_goals_target_formal_models_formula : policy_formula =
+  globally
+    (forall_in
+       "x"
+       (TermSet (outputs_of action_var))
+       (mk_implies
+          (is_verification_goal (Var "x"))
+          (formal_model_artifact (artifact_target_artifact_id_term (Var "x")))))
+
+(* Every generated-tests artifact has a state-space analysis result among its ancestors
+   (along derived_from). *)
 let policy_generated_tests_require_upstream_state_space_analysis_formula : policy_formula =
-  forall_in
-    "x"
-    (TermSet artifact_var)
-    (mk_implies
-       (is_generated_tests (Var "x"))
-       (exists_in
-          "y"
-          (TermSet artifact_var)
-          (mk_and
-             [ state_space_analysis_result (Var "y")
-             ; ancestor_of (Var "y") (Var "x") ])))
+  globally
+    (forall_in
+       "x"
+       (TermSet (outputs_of action_var))
+       (mk_implies
+          (is_generated_tests (Var "x"))
+          (exists_in
+             "y"
+             (TermSet (ancestors_of (Var "x")))
+             (state_space_analysis_result (Var "y")))))
 
 (* ------------------------------------------------------------------------- *)
 (* Convenience constructors for policy records                                *)

@@ -18,7 +18,8 @@ let traces : trace list =
   [ Policy_examples.good_trace
   ; Policy_examples.bad_trace_missing_rationale
   ; Policy_examples.bad_trace_no_tests_before_commit
-  ; Policy_examples.bad_trace_invalid_goal_target ]
+  ; Policy_examples.bad_trace_invalid_goal_target
+  ; Policy_examples.bad_trace_tests_without_analysis ]
 
 (* ---- the bounded family ---- *)
 
